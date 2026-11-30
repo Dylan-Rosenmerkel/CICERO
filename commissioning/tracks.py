@@ -209,6 +209,7 @@ function big(st,d){$("big").style.display="block";$("bt").textContent=`${d.image
  const p=[[`energy [keV] (${d.energy})`,st.E],["energy with the linear gain [keV]",st.E_lin],["pixels",st.npix],["width STD_XY [px]",st.sxy],["STD_X / STD_Y [px]",`${st.sx} / ${st.sy}`],["PCA elongation",st.elong],["PCA length (95 %) [px]",st.length],["position (x, y)",`${st.x}, ${st.y}`],["finder (0 threshold, 1 A_GMX, 2 Bayes)",st.finder],["stamp columns, rows",`${st.box[0]}-${st.box[2]-1}, ${st.box[1]}-${st.box[3]-1}`],["clustering chain",d.chain]];
  $("props").innerHTML=p.map(([a,b])=>`<tr><td>${a}</td><td>${b??"-"}</td></tr>`).join("");}
 $("close").onclick=()=>$("big").style.display="none";$("big").onclick=ev=>{if(ev.target.id==="big")$("big").style.display="none"};
-$("img").onchange=refresh;$("ext").onchange=show;$("kind").onchange=show;$("lin").onchange=show;refresh();
+$("img").onchange=refresh;$("ext").onchange=show;$("kind").onchange=show;$("lin").onchange=show;
+const h0=decodeURIComponent(location.hash.slice(1));refresh();if(h0&&D.some(d=>d.image===h0)){$("img").value=h0;refresh();}
 </script></body></html>
 """

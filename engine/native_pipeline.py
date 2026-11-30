@@ -1177,7 +1177,8 @@ def process_image(path, out_dir, curve=None, clusterer="threshold", thresholds="
                                   f"({n1} in {nq} quiet pixels); the fit's {rec['dc_e']:.3g} is at or near its limit")
         info = info_branches(n, mu_row, sig_row, fit, ccd, nfile, h0)
         if plots and write:
-            write_plots(os.path.join(out_dir, stem), ext, ps, active, fit, r, mu_row, sig_row, h0, args)
+            os.makedirs(os.path.join(out_dir, "plots"), exist_ok=True)
+            write_plots(os.path.join(out_dir, "plots", stem), ext, ps, active, fit, r, mu_row, sig_row, h0, args)
         t_cal = time.time()
         # ---- 5. / 6. one cluster file per output (clusterer x g(n) curve), from the same calibrated image
         thr = thresholds_for(thresholds, r, sigma0_e, mim["thr"] if mim else None)
@@ -1464,14 +1465,15 @@ def dc_histograms(ps, active, fit, gain, mrec, hi_e=5.5, max_bins=400):
 
 
 def write_masked_plots(out_dir, stem, ext, ps, active, fit, mrec, r, h0, args):
-    """base_FitDarkCurrentProcess_DCfit_masked_<ext>.pdf (as the unmasked PDF) and dc_fits/<stem>_<ext>.png: the
+    """plots/<stem>_FitDarkCurrentProcess_DCfit_masked_<ext>.pdf (as the unmasked PDF) and dc_fits/<stem>_<ext>.png: the
     unmasked and masked fits side by side (the DC-fits page)."""
     import native_plots as NPL
     s = fit["settings"]
     mf, fm = mrec["_fit"], mrec["_mask"]
     xmax = NPL.plot_range(s, r, getattr(args, "plot_peaks", 5))
     info = [f"masked: {mrec['mask']}", f"{100 * (mrec['masked_frac'] or 0):.2f} % of the active pixels masked", f"CCD-{ext}"]
-    NPL.dc_fit(os.path.join(out_dir, f"{stem}_FitDarkCurrentProcess_DCfit_masked_{ext}.pdf"), ps[fm], mf, xmax,
+    os.makedirs(os.path.join(out_dir, "plots"), exist_ok=True)
+    NPL.dc_fit(os.path.join(out_dir, "plots", f"{stem}_FitDarkCurrentProcess_DCfit_masked_{ext}.pdf"), ps[fm], mf, xmax,
                comb_model, s["n_peaks"], info)
     import matplotlib
     matplotlib.use("Agg")

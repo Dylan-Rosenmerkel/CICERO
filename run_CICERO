@@ -256,7 +256,8 @@ inputs (one file or a .txt list, one path per line, relative to the .txt; # comm
                                          then through the pipeline; noise vs N, fits side by side, diagnostics
 
 output (CICERO_<run name>/, <run name> = image or .txt name; or the --campaign folder):
-  index.html                   open first: the campaign overview (every tool's verdict per module and CCD)
+  index.html                   open first: every module and CCD at a glance -> module pages -> phase pages -> image pages
+  overview.html                all CCDs in one grid with every tool's verdict, distributions, the full table, criteria
   images/index.html            fits and CCD quality: one view per image setting, history over the images
   packet/, dc_series/, defects/, sr/   each tool's overview (index.html) and its module pages
   summary.txt                  verdict counts, fits per CCD, the clustering chain of every CCD and why, every run
@@ -270,7 +271,7 @@ output (CICERO_<run name>/, <run name> = image or .txt name; or the --campaign f
   root/                        cluster files, one per CCD (panaSKImg_clustersRec_<image>_ext<n>.root; trees
                                clustersRec, info, process_config; TNamed native_config, characterisation, agmx_config)
   root/root_files.txt          their full paths (input list for MakeComposite)
-  *_FitDarkCurrentProcess_DCfit_EXTn.pdf, *_PedestalSubtractionProcess_Baseline/Sigma_EXTn.pdf   plots
+  plots/                       *_FitDarkCurrentProcess_DCfit(_masked)_EXTn.pdf, *_PedestalSubtractionProcess_Baseline/Sigma_EXTn.pdf
   gain_vs_charge/, root_gaincorr*/   with --gain-correction;   composite*/   with --composite
   L0/, L1/                     raw files (traces, level-1 images as FITS)
   compressed/                  skip-resolved raw files, compressed
@@ -1327,7 +1328,7 @@ def render_all(run, crit, mods_of, fresh, scope, refresh=False):
     by_tool = {t: set(camp.stems(t)) for t in ("images", "packet", "dc_series", "defects", "sr")}
     has = dict(images=bool(cores), packet=bool(camp.inputs("packet")), dc_series=bool(by_tool["dc_series"]),
                defects=bool(by_tool["defects"]), sr=bool(by_tool["sr"]))
-    back = lambda here: [["← campaign overview", "../index.html"]] + [
+    back = lambda here: [["← home", "../index.html"], ["all CCDs", "../overview.html"]] + [
         [CA.TOOL_LABELS[t], f"../{t}/index.html"] for t in ("images", "packet", "dc_series", "defects", "sr")
         if t != here and has[t]]
     # ---- the run summary: every image of the campaign (cheap: from the records)
@@ -1451,7 +1452,16 @@ def render_all(run, crit, mods_of, fresh, scope, refresh=False):
                           f"{n['fail']} fail" + (f", {n['na']} n/a" if n["na"] else "")
                           + (f"  ({len(views)} views)" if len(views) > 1 else "")
                           + ("" if kept is None else f"  (kept from {kept.get('made', 'an earlier run')})"))
-    CA.campaign_index(camp, tool_views, os.path.join(out, "index.html"), crit)
+    ccd_rows = CA.campaign_index(camp, tool_views, os.path.join(out, "overview.html"), crit)
+    import site_pages as SP                       # index.html (home), modules/, image/: the pages to start from
+    import reviews as RV_
+    try:
+        tool_lines.append("  " + SP.build(out, list(cores.values()), ccd_rows, mods_of, camp, RV_.live(RV_.load(out))))
+    except Exception as e:                        # the overview pages stand; report the failure
+        import traceback
+        with open(os.path.join(run.dirs["logs"], "site_pages.log"), "w") as fh:
+            fh.write(traceback.format_exc())
+        tool_lines.append(f"  home / module / image pages: FAILED ({type(e).__name__}: {e}; logs/site_pages.log)")
     return configs, rows, roots, tool_lines
 
 
@@ -1541,7 +1551,7 @@ def main(argv=None):
                        if (m, stem) in curves])
         hist_specs = [H.parse_spec(h) for h in args.hist] if args.hist else []
         pix_specs = [sp for sp in hist_specs if sp["kind"] == "pixels"]
-        extra = dict(hist=pix_specs or None, tracks=args.tracks, illum=args.illumination or None)
+        extra = dict(hist=pix_specs or None, tracks=args.tracks, illum=args.illumination or None, phase=args.phase)
         extra = {k: v for k, v in extra.items() if v}
         final = process(run, NP, [(p, out, dict(kw, outputs=outputs(p, need[orig.get(p, p)][0]), plots=True),
                                    dict(need[orig.get(p, p)][0], **extra)) for p, _, kw in tasks])

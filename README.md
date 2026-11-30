@@ -32,7 +32,18 @@ run_CICERO INPUT [-o PARENT] [-j N] [options]   # INPUT: one file, or a .txt lis
 run_CICERO -h                                   # every flag;   -h -v: the full guide
 ```
 
-Results go to `PARENT/CICERO_<input name>/`. Read `summary.txt` first; `index.html` is the overview page.
+Results go to `PARENT/CICERO_<input name>/`. Open `index.html`; `summary.txt` has the same numbers as text.
+
+**The pages** go from the general to the detail, and every page has a bar to go home, to the same page of another
+module (menu or ◀ ▶, also the keyboard arrows) and, on image pages, to another image:
+
+| page | shows |
+|---|---|
+| `index.html` (home) | a box per module, a box per extension inside it: best dark-current rate, best noise, gain, verdict |
+| `modules/<module>.html` | each extension's performance and the reasons of its verdict, the phases with data, the module's reports, the reviews (and a form to add one) |
+| `modules/<module>_phase<N>.html` | one commissioning phase: its datasets (labelled by time and image parameters), each with the dark current by extension, numbers, histograms and images; datasets compared; the phase's reports and studies; the Fe-55 composite |
+| `image/<file>.html` | one image: a ds9-like viewer (CCD frames, blink, zoom, scale, pixel values, row / column cuts), every CCD's numbers (fits, CTI, events, serial register), both dark-current fits |
+| `overview.html` | every CCD with every number in one grid (distributions, the full table, the criteria) |
 
 **Every command and option:** [HOW_TO_USE.md](HOW_TO_USE.md).
 
@@ -92,7 +103,7 @@ everything the folder holds. Useful flags: `--dataset NAME` (a module measured a
 `--criteria FILE` (new pass / warn / fail limits; re-judges everything without new fits), `--reprocess`,
 `--refresh-all`.
 
-- **Overview pages:** `index.html` (every tool per CCD) and one per tool, each with a module × CCD grid of verdicts
+- **Overview pages:** `overview.html` (every tool per CCD) and one per tool, each with a module × CCD grid of verdicts
   and values, distributions, a sortable table with CSV, and the criteria.
 - **Verdicts:** come from `criteria.json` (default `commissioning/criteria_default.json`). The default limits are
   placeholders until the group sets them.

@@ -629,5 +629,55 @@ class Phases(unittest.TestCase):
         self.assertFalse(b.dc_series)                              # not with --packet
 
 
+
+class SitePages(unittest.TestCase):
+    """site_pages (home / module / phase / image pages) and image_view (the viewer's pictures)."""
+
+    @classmethod
+    def setUpClass(cls):
+        for d in ("commissioning", "engine", "clustering"):
+            p = os.path.join(SW, d)
+            if p not in sys.path:
+                sys.path.insert(0, p)
+
+    def test_datasets_by_setting_and_time(self):
+        import datetime as dt
+        import site_pages as SP
+        t = dt.datetime(2026, 12, 14, 10)
+        p1 = dict(nrow=480, ncol=1280, npbin=1, nsbin=1, ndcm=500, exposure=500.0, readout=1000.0)
+        p2 = dict(p1, npbin=10)
+        mk = lambda i, h, p: dict(stem=f"i{i}", t=t + dt.timedelta(hours=h), t_end=t + dt.timedelta(hours=h + 0.3), params=p)
+        ims = [mk(1, 0, p1), mk(2, 1, p1), mk(3, 2, p2), mk(4, 30, p1), mk(5, 31, p1)]
+        d = SP.datasets(ims)
+        self.assertEqual([len(x["images"]) for x in d], [2, 1, 2])          # setting change, then a gap > 12 h
+        self.assertIn("bin 10×1", d[1]["label"])
+        self.assertTrue(d[0]["label"].startswith("14 Dec 2026 10:00 – 11:00 · 2 images"))
+        self.assertNotIn("i1", d[0]["label"])                               # labelled by time and parameters only
+
+    def test_viewer_png_and_lut(self):
+        import numpy as np
+        import zlib, struct
+        import image_view as IV
+        a = (np.arange(256, dtype=np.uint8)[None, :] * np.ones((3, 1), np.uint8))
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "x.png")
+            IV.png_gray8(f, a)
+            b = open(f, "rb").read()
+        self.assertEqual(b[:8], b"\x89PNG\r\n\x1a\n")
+        w, h = struct.unpack(">II", b[16:24])
+        self.assertEqual((w, h), (256, 3))
+        i = b.index(b"IDAT")
+        n = struct.unpack(">I", b[i - 4:i])[0]
+        raw = zlib.decompress(b[i + 4:i + 4 + n])
+        self.assertEqual(raw[1:257], bytes(range(256)))                     # filter byte, then the row
+
+    def test_number_format(self):
+        import site_pages as SP
+        self.assertEqual(SP.f(935.0), "935")
+        self.assertEqual(SP.f(0.0861234), "0.0861")
+        self.assertEqual(SP.f(None), "–")
+        self.assertEqual(SP.f(2.5e-5), "2.50e-05")
+
+
 if __name__ == "__main__":
     unittest.main()

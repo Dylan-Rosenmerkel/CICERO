@@ -549,7 +549,7 @@ def image_rows(records, crit, mods_of, link_prefix=""):
         t, rec, v, flags, status = items[-1]
         v = dict(v, images=len(items))
         verdict, reasons, levels = judge(v, sec, flags, status)
-        links = [] if status else [["DC fit (PDF)", f"{link_prefix}{rec['stem']}_FitDarkCurrentProcess_DCfit_{e}.pdf"]]
+        links = [] if status else [["DC fit (PDF)", f"{link_prefix}plots/{rec['stem']}_FitDarkCurrentProcess_DCfit_{e}.pdf"]]
         views.setdefault(setting, []).append(dict(
             module=mod, acm=acm_of[(mod, e)], ext=e, ccd=ccd_name[(mod, e)], verdict=verdict, status=status, reasons=reasons,
             levels=levels, values=v, when=t[:19], links=links, stamp=rec["stem"],

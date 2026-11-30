@@ -164,7 +164,7 @@ function draw(){const b=$("#body"),v=$("#sel")?.value;
   const pts=ex.filter(([e,x])=>ok_(x)).map(([e,x])=>{const y=dc(x),o=fit==="m"?x.dc:x.dc_m,oe=fit==="m"?x.dc_err:x.dc_m_err;return {y,e:dce(x),y2:o,e2:oe,c:col(e),lab:e,short:e,bad:mm&&Math.abs(100*(y-mm)/mm)>OUT};});
   b.innerHTML=`<h2>${esc(d.module)} · ${esc(d.stem)}</h2><div class="muted">${esc(d.setting)} · ${esc(d.time)}</div><div class="row">${dots([{name:"",pts}],"Dark current per extension",mm)}${hists(d)}</div>${table(d)}
    <h2>The fits of each extension</h2><div class="thumbs">${Object.entries(d.png).map(([e,p])=>`<a href="${p}"><img src="${p}" loading="lazy"></a>`).join("")}</div>
-   <div class="muted">${Object.keys(d.exts).map(e=>`<a href="../${d.stem}_FitDarkCurrentProcess_DCfit_${e}.pdf">${e} PDF</a> · <a href="../${d.stem}_FitDarkCurrentProcess_DCfit_masked_${e}.pdf">masked</a>`).join(" &nbsp; ")}</div>`;}
+   <div class="muted">${Object.keys(d.exts).map(e=>`<a href="../plots/${d.stem}_FitDarkCurrentProcess_DCfit_${e}.pdf">${e} PDF</a> · <a href="../plots/${d.stem}_FitDarkCurrentProcess_DCfit_masked_${e}.pdf">masked</a>`).join(" &nbsp; ")}</div>`;}
  else if(view==="array"){const sel=D.filter(d=>d.setting===v),last={};sel.forEach(d=>{last[d.module]=d;});const mods=Object.values(last);
   const all=med(mods.flatMap(d=>Object.values(d.exts).map(dc)));
   const groups=mods.map(d=>({name:d.module,pts:Object.entries(d.exts).filter(([e,x])=>ok_(x)).map(([e,x])=>({y:dc(x),e:dce(x),c:col(e),lab:`${d.module} ${e}`,short:e.replace("EXT",""),bad:all&&Math.abs(100*(dc(x)-all)/all)>OUT}))}));

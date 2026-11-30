@@ -29,8 +29,9 @@ comment; any order, any mix of types):
 | level-0 traces, PSD traces | `trace_*.RJ45ADCDATA<ch>`, `psd_*.RJ45ADCDATA<ch>` (+ `.meta`) |
 | level-1 images | `*_L1_*.RJ45ADCDATA0..3` + `.meta` |
 
-Results go to `CICERO_<name>/` (name of the image or the list) in the current folder, or in `-o PARENT`. Read
-`summary.txt` first; open `index.html` for the pages.
+Results go to `CICERO_<name>/` (name of the image or the list) in the current folder, or in `-o PARENT`. Open
+`index.html` (home: every module and extension at a glance; click through to the module, its phases and each image);
+`summary.txt` has the numbers as text.
 
 ## 3. Recipes
 
@@ -278,8 +279,9 @@ compare with earlier behaviour.
 
 | file | content |
 |---|---|
-| `summary.txt` | read first: fits per CCD, the clustering chain of every CCD and why, verdicts, every run |
-| `index.html` | overview of every tool per module and CCD |
+| `index.html` | home: a box per module and extension -> `modules/` (module and phase pages) -> `image/` (image pages) |
+| `overview.html` | every CCD with every number (all tools, distributions, the full table, criteria) |
+| `summary.txt` | the fits per CCD, the clustering chain of every CCD and why, verdicts, every run, as text |
 | `images/`, `packet/`, `dc_series/`, `defects/`, `sr/` | each tool's overview (`index.html`) and module pages |
 | `root/` | cluster files, one per CCD (`panaSKImg_clustersRec_<image>_ext<n>.root`); `root_files.txt` lists them |
 | `root_gaincorr*/`, `gain_vs_charge/` | with `--gain-correction` |
@@ -290,7 +292,8 @@ compare with earlier behaviour.
 | `fit_quality.csv` | gain, noise, dark current per CCD, errors scaled by sqrt(chi2/ndf) |
 | `native_summary.json` | everything per image and CCD |
 | `characterisation/<image>.json` | the front end's record per image and CCD |
-| `*_DCfit_EXTn.pdf`, `*_Baseline_EXTn.pdf`, `*_Sigma_EXTn.pdf` | fit and pedestal plots |
+| `plots/` | fit and pedestal plots (`*_DCfit_EXTn.pdf`, `*_DCfit_masked_EXTn.pdf`, `*_Baseline_EXTn.pdf`, `*_Sigma_EXTn.pdf`) |
+| `image/data/` | the pictures of each CCD for the image pages' viewer |
 | `L0/`, `L1/`, `compressed/` | raw-data products |
 | `reviews.js`, `reviews.csv`, `reviews.txt` | the reviews written on the pages |
 | `campaign.json`, `criteria.json`, `records/`, `modules.csv` | the campaign's ledger, limits, kept results, module list |

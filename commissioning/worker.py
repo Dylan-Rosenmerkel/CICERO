@@ -15,6 +15,8 @@ report can be written again later without fitting the image again:
     tracks                              options['tracks'] = N: {ext: tracks.worker_part item} (zoom-ins)
     illum                               options['illum']: {ext: illumination.worker_part item} (LED blocks)
     geo                                 the image geometry (prescan, first overscan column / row)
+    viewer                              {ext: image_view.worker_part item}: the picture of each CCD for the image page
+    phase                               options['phase']: the commissioning phase the image was given with (--phase)
 Returns (path, record or None, error text or None).
 """
 import os
@@ -89,6 +91,13 @@ def make_record(path, s, kw, opts):
         rec["sr"] = SR.image_part(path, s, geo, meta, thr, ml, {n: summ for n, (summ, _, _) in per_ext.items()})
         rec["sr_settings"] = [thr, ml]
     rec["geo"] = {k: v for k, v in geo.items() if isinstance(v, (int, float, bool))}
+    rec["phase"] = opts.get("phase")
+    if opts.get("_out"):
+        try:
+            import image_view as IV
+            rec["viewer"] = IV.worker_part(s, geo, stem, opts["_out"])
+        except Exception as e:                        # the record still holds everything else
+            rec["viewer_error"] = f"{type(e).__name__}: {e}"
     for key, mod, fn in (("tracks", "tracks", "worker_part"), ("illum", "illumination", "worker_part")):
         if opts.get(key):
             try:
@@ -135,6 +144,6 @@ def image_job(task):
     if err:
         return path, None, err
     try:
-        return path, make_record(path, s, kw, opts), None
+        return path, make_record(path, s, kw, dict(opts or {}, _out=out)), None
     except Exception as e:                            # the cluster files are written; the record failed
         return path, None, f"{path}: record: {type(e).__name__}: {e}\n{traceback.format_exc()}"

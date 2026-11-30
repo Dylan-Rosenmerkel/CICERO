@@ -5,6 +5,10 @@ and what to look at. Put every packet of one cooldown into one campaign folder (
 list (`--module-list modules.csv`) on the first run; a later run adds only the new files. A study (`--tracks`,
 `--illumination`, ...) works on the images of the run it is given in.
 
+Open `index.html` of the campaign folder: a box per module and extension; click a module for its summary and
+its phase pages (one per phase: the datasets of that phase, compared, with their reports and the Fe-55 composite),
+and an image for the viewer and every number. Images given with `--phase N` land on the module's phase-N page.
+
 Each phase has a preset that switches on its options: `--phase 1`, `--phase 2`, `--phase 3` (options you give
 yourself win). Every image always gets its dark-current fit unmasked and with the clusters masked; `dc_fits/index.html` compares
 the extensions (per image, over the array, over time).

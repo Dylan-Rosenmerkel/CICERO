@@ -496,7 +496,7 @@ def compare_skips(run_out, fits_paths, out_dir, python=sys.executable):
         for stem in stems:
             d = os.path.join(stage, str(skips_of(stem)))
             os.makedirs(d, exist_ok=True)
-            for f in glob.glob(os.path.join(run_out, f"{stem}_*.pdf")):
+            for f in glob.glob(os.path.join(run_out, "plots", f"{stem}_*.pdf")):
                 shutil.copy(f, d)
         dest = os.path.join(out_dir, "compare", src)
         for plot in ("FitDarkCurrentProcess_DCfit", "PedestalSubtractionProcess_Baseline",
