@@ -210,8 +210,14 @@ one colour per extension, masked or unmasked fit at a click:
 - **Image** (one module): each extension's dark current with errors against the module median, the pixel-charge
   histograms of all extensions overlaid, and a table with each extension's difference from the median (> 20 % red);
 - **Array** (one image setting): the latest image of every module, its four extensions side by side;
-- **Trend** (one module): each extension's dark current over the images in time.
-Open a view directly with `dc_fits/index.html#array` or `#trend`.
+- **Trend** (one module): each extension's dark current over the images in time;
+- **Compare images** (one module or all): tick any images (different binning, size, skips, exposure) to see each
+  image's extensions side by side, one extension's histograms of those images overlaid, and a table. Units: per binned
+  pixel (as fitted), per unbinned pixel (/ NPBIN x NSBIN) or the rate per unbinned pixel per day (also / (exposure +
+  readout / 2)); plain divisions, so charge that does not grow with binning or time (serial register, readout)
+  stays in the number.
+CCDs whose electron peaks are not resolved (e.g. 1-skip images) have no measured dark current and are left out of the
+charts. Open a view directly with `dc_fits/index.html#array`, `#trend` or `#compare`.
 
 ### Commissioning studies
 
