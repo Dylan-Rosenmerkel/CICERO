@@ -368,6 +368,17 @@ IMAGE_FIELDS = {
     "crosstalk_max_any": ("largest crosstalk coefficient (any)", "e-/e-"), "clustering_chain": ("clustering chain", ""),
     "clusters": ("clusters", ""), "image": ("image", ""), "nskips": ("skips", ""), "exposure_s": ("exposure", "s"),
     "readout_s": ("readout", "s"), "images": ("images of this CCD", ""),
+    "baseline_level_adu": ("pedestal level", "ADU"),
+    "lam_overscan_cols": ("dark charge in the overscan columns (serial register)", "e-/pix"),
+    "lam_cols_first": ("dark charge, first third of the columns", "e-/pix"),
+    "lam_cols_last": ("dark charge, last third of the columns", "e-/pix"),
+    "lam_extra_rows": ("dark charge in the rows after the CCD (readout only)", "e-/pix"),
+    "deferred_x": ("deferred charge behind bright pixels, along the row", ""),
+    "deferred_y": ("deferred charge behind bright pixels, along the column", ""),
+    "cti_x": ("horizontal CTI (first look)", "per transfer"), "cti_y": ("vertical CTI (first look)", "per transfer"),
+    "n_cti_pixels": ("bright pixels used for the CTI", ""),
+    "events_per_mpix": ("events per million active pixels", ""),
+    "event_rate_ratio": ("events / other CCDs of the image (low: missing clock or bias?)", ""),
 }
 IMAGE_SECTIONS = [
     ("Gain", ["gain", "gain_err", "gain_vs_module_pct", "gain_vs_nominal_pct", "gain_measured"]),
@@ -377,6 +388,10 @@ IMAGE_SECTIONS = [
     ("Defects", ["hot_columns", "hot_column_list", "usable_columns_pct", "first_column_artefact", "saturated_pixels"]),
     ("Baseline", ["baseline_step_nsigma", "baseline_max_step_adu", "baseline_row_rms_adu", "baseline_drift_adu"]),
     ("Crosstalk", ["crosstalk_max", "crosstalk_from", "crosstalk_max_any"]),
+    ("Serial register and readout", ["lam_overscan_cols", "lam_cols_first", "lam_cols_last", "lam_extra_rows",
+                                     "baseline_level_adu"]),
+    ("CTI and events", ["cti_x", "cti_y", "deferred_x", "deferred_y", "n_cti_pixels", "events_per_mpix",
+                        "event_rate_ratio"]),
     ("Image", ["image", "nskips", "exposure_s", "readout_s", "clustering_chain", "clusters", "images"]),
 ]
 IMAGE_DEFS = [
@@ -573,6 +588,13 @@ def images_overview(camp, records, crit, mods_of, path, back):
 # =============================================================================
 # the campaign index: every tool per CCD
 # =============================================================================
+STUDIES = [("hist", "Histograms", "--hist: pixel charge and cluster energy, binning chosen per histogram"),
+           ("tracks", "Track gallery", "--tracks: zoom-ins on clusters, widths vs the diffusion limit"),
+           ("illumination", "Illumination", "--illumination: LED / hot-wire uniformity, photon-transfer gain"),
+           ("correlated_noise", "Correlated noise", "--correlated-noise: between channels and modules"),
+           ("skip_variance", "Skip variance", "--skip-variance: NDCMPRE, var_ images, level-1 skips"),
+           ("dc_model", "Dark-current model", "--dc-model: serial register vs active area, rate vs exposure"),
+           ("scan", "Scan / stability", "--scan: numbers against header values or time")]
 TOOL_LABELS = {"images": "Images", "packet": "Packets", "dc_series": "Dark current", "defects": "Defect maps",
                "sr": "Serial register"}
 TOOL_SHORT = {"images": "IM", "packet": "PK", "dc_series": "DC", "defects": "DF", "sr": "SR"}
@@ -681,9 +703,9 @@ def campaign_index(camp, tool_views, path, crit):
         c["links"] = []                              # per tool in the panel: the overview and the full reports
         c["stamp"] = " | ".join(f"{k}: {t.get('stamp')}" for k, t in sorted(c["tools"].items()))
         rows.append(c)
-    if os.path.isfile(os.path.join(os.path.dirname(path), "hist", "index.html")):
-        tools.append(dict(label="Histograms", href="hist/index.html", n=None,
-                          note="--hist: pixel charge and cluster energy, binning chosen per histogram"))
+    for folder, label, note in STUDIES:
+        if os.path.isfile(os.path.join(os.path.dirname(path), folder, "index.html")):
+            tools.append(dict(label=label, href=f"{folder}/index.html", n=None, note=note))
     runs = camp.data.get("runs", [])
     defs = [("verdict", "Worst over the tools that have data for the CCD (fail > warn > pass). The letters in a cell are "
                         "the tools (IM images, PK packets, DC dark current, DF defect maps, SR serial register) in "

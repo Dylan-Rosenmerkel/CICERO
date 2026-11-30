@@ -1,4 +1,4 @@
-# CICERO: what has been checked, on which data, and what is still open (2026-11-24)
+# CICERO: what has been checked, on which data, and what is still open (2026-11-30)
 
 Ready for standard electron-counting images (Fe-55, muons, Am-241, unbinned or moderately binned) and for the
 commissioning tools on L0 / L1 / averaged images. Few-electron, crowded, heavily binned and skip-resolved data run,
@@ -23,6 +23,14 @@ the open items are in [CICERO_plan_binned_crowded.md](CICERO_plan_binned_crowded
 | commissioning tools | packet report (68 PA03 / DR03 files); DC series (DM24-26, 6 images over 19 h); defect maps (L2 surface run, DM26 Image_5) | pages build, numbers consistent; defect thresholds not yet tuned |
 | campaigns | synthetic 26-module campaign | only new inputs processed; 9 injected faults flagged, no healthy CCD flagged |
 | row overscan (2026-11-24) | DM07/27/28 Image_4 (1600 rows of a 1536-row CCD), Image_6 / Image_7 | rows read after the last CCD row (readout dark charge only) are no longer counted as active area |
+| `--hist` (2026-11-24) | DM25 Image_5 (resolved, g(n)); DM21 Image_4 (1 skip) | bins centred on whole electrons; K-alpha at 5.893 keV; equal-width bins where not resolved |
+| level-1 CTS / auto (2026-11-30) | synthetic resetless ramps; the real 2026-10-06 20x20 L1 file (standard readout) | CTS recovers the charge exactly under a linear ramp; auto picks CTS on a ramping baseline and standard on the real file (pixel spread 7.8 vs 20.3 ADU). No real resetless file yet |
+| skip variance / NDCMPRE (2026-11-30) | synthetic L1 with a 4-skip transient; a synthetic var_ image | suggested NDCMPRE 5 for a 4-skip transient; what var_ holds is told from the avg_ image's noise. No real var_ image yet |
+| `--tracks` (2026-11-30) | DM21-23 Image_5 synchro set, ACM 106 Image_3 to 7 | 288 zoom-ins; for X-rays the charge in the stamp matches the cluster energy (median 1.02) |
+| `--correlated-noise` (2026-11-30) | DM21 / DM22 / DM23 Image_5 read at the same time | pixel noise correlated 6-12 % between CCDs of one module, 1-3 % between modules; row-to-row baseline changes ~0.06 |
+| `--dc-model`, `--scan` (2026-11-30) | ACM 106 Image_3 / 4 / 5 / 6 / 7 (binnings 1x1, 1x10, 10x1); synthetic parts | the fit recovers a, b, c and the exposure rate exactly on synthetic points; this real set (different exposures and readouts, a 1-skip image left out) cannot separate the parts: the Phase 2 runs (one timeline, several binnings) are needed |
+| `--illumination` (2026-11-30) | synthetic photon-transfer points; runs on real (non-LED) images | PTC gain within 4 % of the true gain; no LED image yet |
+| CTI first look, event-rate check (2026-11-30) | synthetic deferred charge; real images | 1 % deferred charge recovered; values on real underground data are small and noisy (few bright pixels) |
 
 ## Open
 
@@ -43,6 +51,12 @@ the open items are in [CICERO_plan_binned_crowded.md](CICERO_plan_binned_crowded
 11. **Bayesian events in real data:** none seen yet; the path is verified on injected events.
 12. **Sibling gains** (a CCD's gain from its neighbours) are tested on constructed records only.
 13. **Row overscan** is left out but not yet used as a measurement of the readout dark charge.
+
+14. **No real data yet for:** resetless L1 files, var_ images, LED / hot-wire images, the Phase 2 binning and
+    exposure runs, serial-register images (`--sr` is checked on synthetic images only), parameter scans.
+15. **Assumptions to replace:** the dark-current model (a NPBIN NSBIN + b NSBIN + c), the CTI first look (deferred
+    charge behind bright pixels), the correlated-noise flags (|pixel| > 0.05, |baseline change| > 0.5) and the
+    event-rate limits (0.3 / 0.1 of the other CCDs) are placeholders.
 
 ## Data that would close items
 

@@ -429,6 +429,25 @@ def build_parser(full=False):
     g.add_argument("--temperature", type=float, default=None, metavar="K",
                    help="CCD temperature for the energy per electron epsilon(T) (default $COMM_TEMPERATURE_K or 130 K)")
     g = ap.add_argument_group("MakeComposite and module names")
+    g = ap.add_argument_group("commissioning studies (each writes its own folder and index.html)")
+    g.add_argument("--tracks", nargs="?", const=8, type=int, metavar="N",
+                   help="track gallery: zoom-ins on up to N clusters per kind (brightest, tracks, x-rays, random) per "
+                        "image and CCD, and width vs energy against the diffusion limit -> tracks/ (default N 8)")
+    g.add_argument("--illumination", action="store_true",
+                   help="LED / hot-wire images: uniformity per CCD and over the array, photon-transfer gain "
+                        "(gains_ptc.json for --gain-file) -> illumination/")
+    g.add_argument("--correlated-noise", action="store_true",
+                   help="noise correlation between channels and modules read at the same time (synchro mode) -> "
+                        "correlated_noise/")
+    g.add_argument("--skip-variance", action="store_true",
+                   help="var_ images (with their avg_ images in the list) and level-1 data: skip variance against "
+                        "NDCMPRE -> skip_variance/")
+    g.add_argument("--dc-model", action="store_true",
+                   help="dark current split into active area / serial register / per read from images of several "
+                        "binnings, and the rate from several exposures -> dc_model/")
+    g.add_argument("--scan", metavar="KEY[,KEY]|auto|time",
+                   help="every CCD's numbers against header values that change between the images (auto: all that "
+                        "change; time: drifts over the run) -> scan/")
     g.add_argument("--hist", action="append", metavar="pixels:LO:HI|clusters:LO:HI", default=[],
                    help="histogram per image and CCD with automatically chosen binning: pixel charge LO..HI electrons "
                         "or cluster energy LO..HI keV (repeat for several ranges) -> hist/ (CSV, PNG, index.html)")
@@ -446,6 +465,10 @@ def build_parser(full=False):
                    help="level-1 images: one FITS image per number of skips N (auto: 1, 2, 5, 10, ... and all)")
     g.add_argument("--l1-skip-first", metavar="K", type=int, default=0,
                    help="level-1 images: leave out the first K skips of every pixel (default 0)")
+    g.add_argument("--l1-cds", choices=("auto", "standard", "cts"), default="auto",
+                   help="level-1 images: per-skip value P-S (standard CDS) or (P_k+P_k+1)/2-S (cts: resetless readout, "
+                        "correlated triple sampling); auto (default): the one with the lower single-skip noise on the "
+                        "first rows (logged)")
     g.add_argument("--l0-no-html", action="store_true", help="level-0 traces: no interactive viewer")
     g.add_argument("--packet", action="store_true", help="the list is a commissioning packet: reports per module "
                    "(packet/), no clustering")
@@ -573,6 +596,12 @@ def check_request(args):
                 die(f"--hist {h}: expected pixels:LO:HI (electrons) or clusters:LO:HI (keV), with HI > LO")
         if args.packet:
             die("--packet makes the packet reports only; run --hist on the images separately")
+    studies = [f for f in ("tracks", "illumination", "correlated_noise", "skip_variance", "dc_model", "scan")
+               if getattr(args, f) not in (None, False)]
+    if studies and args.packet:
+        die(f"--packet makes the packet reports only; run --{studies[0].replace('_', '-')} on the images separately")
+    if args.tracks is not None and args.tracks < 1:
+        die("--tracks N: N must be at least 1")
         args.composite_macro = os.path.abspath(os.path.expanduser(args.composite_macro))
         if not os.path.isfile(args.composite_macro):
             die(f"MakeComposite macro {args.composite_macro} not found; give --composite-macro PATH")
@@ -621,7 +650,8 @@ def raw_inputs(run, l1_skips=None):
             made += sorted(set(prev))
             continue
         run.say(f"level-1 image {os.path.basename(base)} -> FITS")
-        mk, ls = RD.convert_l1(chans, l1_skips or args.l1_skips, args.l1_skip_first, os.path.join(run.out, "L1"))
+        mk, ls = RD.convert_l1(chans, l1_skips or args.l1_skips, args.l1_skip_first, os.path.join(run.out, "L1"),
+                               args.l1_cds)
         lines += [f"level-1 image -> FITS images with N skips (L1/; header from the .meta):"] + ls + [""]
         for p in chans:
             camp.add(p, "L1", kind="L1")
@@ -658,6 +688,9 @@ def front_end(run, NP, images, base_kw):
                                          log=lambda m: run.say(m.strip()), pool=args.clusterer == "auto")
     lines = run.lines["front"]
     for f, why in skipped:
+        if args.skip_variance and os.path.basename(f).startswith(("var_", "std_")):
+            lines.append(f"  {os.path.basename(f)}: skip-variance image, used by --skip-variance (not a charge image)")
+            continue
         lines.append(f"  NOT PROCESSED {os.path.basename(f)}: {why}")
         run.failed.append((image_stem(f), "all", why))
     for rec in recs:
@@ -1064,6 +1097,59 @@ def histograms(run, H, final, specs, gc_dirs):
     return H.write_all(os.path.join(run.out, "hist"), items, specs) + notes
 
 
+# ---- commissioning studies (--tracks, --illumination, --correlated-noise, --skip-variance, --dc-model, --scan) ----
+def commissioning_studies(run, final, mods_of, files):
+    """The studies asked for, on the images processed in this run (final: {path: record}). Each writes its own folder
+    with an index.html; returns summary lines. A study that fails is reported and the others go on."""
+    args = run.args
+    images = []
+    for p, rec in sorted(final.items(), key=lambda kv: kv[1]["stem"]):
+        s = rec["summary"]
+        images.append(dict(stem=rec["stem"], path=p, acm=rec.get("acm", 0), meta=rec.get("meta") or {},
+                           geo=rec.get("geo") or {}, ccds=s["ccds"], metrics=rec.get("metrics") or {},
+                           module=mods_of(rec.get("acm", 0)), tracks=rec.get("tracks"), illum=rec.get("illum"),
+                           n_clusters={e: next((v["n_clusters"] for v in c.values() if isinstance(v, dict)
+                                                and "n_clusters" in v), None) for e, c in s["ccds"].items()}))
+    module_of = lambda acm, ext=None: mods_of(acm, ext)
+    jobs = []
+    if args.tracks:
+        import tracks as T
+        jobs.append(("tracks", lambda d: T.write_all(d, {im["stem"]: im["tracks"] for im in images if im["tracks"]},
+                                                     {im["stem"]: (int(im["meta"].get("NPBIN", 1) or 1),
+                                                                   int(im["meta"].get("NSBIN", 1) or 1)) for im in images})))
+    if args.illumination:
+        import illumination as IL
+        jobs.append(("illumination", lambda d: IL.write_all(d, {im["stem"]: im["illum"] for im in images if im["illum"]},
+                                                            {im["stem"]: im["acm"] for im in images}, module_of)))
+    if args.correlated_noise:
+        import correlated_noise as CN
+        jobs.append(("correlated_noise", lambda d: CN.write_all(d, images)))
+    if args.skip_variance:
+        import skip_variance as SV
+        var_paths = [f for f in files if os.path.basename(f).startswith(("var_", "std_"))]
+        jobs.append(("skip_variance", lambda d: SV.write_all(d, var_paths, {rec["stem"]: rec for rec in final.values()},
+                                                            run.out)))
+    if args.dc_model:
+        import dc_model as DM
+        jobs.append(("dc_model", lambda d: DM.write_all(d, images, module_of)))
+    if args.scan:
+        import scan as SC
+        keys = ["auto"] if args.scan == "auto" else ["time"] if args.scan == "time" else args.scan.split(",")
+        jobs.append(("scan", lambda d: SC.write_all(d, images, keys, module_of)))
+    lines = []
+    for name, job in jobs:
+        run.say(f"{name.replace('_', ' ')} -> {name}/")
+        try:
+            lines += job(os.path.join(run.out, name)) + [""]
+        except Exception as e:                          # report and go on with the other studies
+            import traceback
+            lines += [f"{name.replace('_', ' ')}: FAILED ({type(e).__name__}: {e})", ""]
+            with open(os.path.join(run.dirs["logs"], f"study_{name}.log"), "w") as fh:
+                fh.write(traceback.format_exc())
+            run.failed.append((name, "study", f"{type(e).__name__}: {e}"))
+    return lines
+
+
 # ---- summary ----------------------------------------------------------------------------------------------------
 CHAIN_TEXT = {"agmx": "A_GMX", "crowded": "A_GMX crowded mode", "unmodelled": "A_GMX unmodelled (hysteresis)",
               "threshold": "threshold clusterer"}
@@ -1420,9 +1506,10 @@ def main(argv=None):
                        if (m, stem) in curves])
         hist_specs = [H.parse_spec(h) for h in args.hist] if args.hist else []
         pix_specs = [sp for sp in hist_specs if sp["kind"] == "pixels"]
+        extra = dict(hist=pix_specs or None, tracks=args.tracks, illum=args.illumination or None)
+        extra = {k: v for k, v in extra.items() if v}
         final = process(run, NP, [(p, out, dict(kw, outputs=outputs(p, need[orig.get(p, p)][0]), plots=True),
-                                   dict(need[orig.get(p, p)][0], hist=pix_specs) if pix_specs else need[orig.get(p, p)][0])
-                                  for p, _, kw in tasks])
+                                   dict(need[orig.get(p, p)][0], **extra)) for p, _, kw in tasks])
         NP.write_characterisation(out, recs, [c["summary"] for c in final.values()])
         bconf = {}
         for p, c in final.items():
@@ -1440,6 +1527,8 @@ def main(argv=None):
             run.failed += [(n, "composite", "MakeComposite failed") for n in composite(run, bconf, gc_dirs)]
         if hist_specs and final:
             run.lines["comm"] += histograms(run, H, final, hist_specs, gc_dirs) + [""]
+        if final:
+            run.lines["comm"] += commissioning_studies(run, final, mods_of, files)
         if l1_fits:                                   # images made from level-1 data: noise vs skips, fits side by side
             import gain_dc_split as G
             import raw_data as RD

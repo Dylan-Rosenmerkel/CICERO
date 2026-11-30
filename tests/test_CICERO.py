@@ -438,5 +438,156 @@ class Histograms(unittest.TestCase):
             self.assertIn("img_EXT1_clusters_5-7", open(os.path.join(d, "index.html")).read())
 
 
+
+def _l1_file(path, ped, sig, ncol, n=150):
+    """a level-1 file (decode_l1 layout) from per-skip pedestal / signal window MEANS (pixels x skips)"""
+    import numpy as np
+    sys.path.insert(0, os.path.join(SW, "commissioning", "raw_levels"))
+    import decode_l1 as L1
+    npx, nskip = ped.shape
+    words = [L1.START, 0xC2555359, 0xE0B503E8]
+    for r in range(npx // ncol):
+        words.append(L1.LINE)
+        for c in range(ncol):
+            P = np.round(ped[r * ncol + c] * n).astype(np.int64)
+            S = np.round(sig[r * ncol + c] * n).astype(np.int64)
+            px = np.zeros(4 * nskip + 2 + L1.TRAILER, dtype=np.int64)
+            px[0:4 * nskip:4] = 0x50000000 | n
+            px[1:4 * nskip:4] = P & 0x7FFFFFFF
+            px[2:4 * nskip:4] = 0x58000000 | n
+            px[3:4 * nskip:4] = S & 0x7FFFFFFF
+            px[4 * nskip] = 0x50000000 | n
+            tot = int((S - P).sum())
+            px[4 * nskip + 2] = 0x70000000 | (n * nskip & 0xFFFFF)
+            px[4 * nskip + 3] = (tot >> 31) & 0x7FFFFFFF
+            px[4 * nskip + 4] = tot & 0x7FFFFFFF
+            px[-1] = L1.EPIX
+            words.extend(px.tolist())
+    np.asarray(words, dtype=np.uint64).astype(">u4").tofile(path)
+
+
+class Level1(unittest.TestCase):
+    """raw_data: resetless readout (--l1-cds cts) and the skip-variance curve (NDCMPRE)."""
+
+    @classmethod
+    def setUpClass(cls):
+        for d in ("commissioning", "engine", "clustering"):
+            p = os.path.join(SW, d)
+            if p not in sys.path:
+                sys.path.insert(0, p)
+        import raw_data
+        cls.RD = raw_data
+
+    def test_cts_removes_a_ramping_baseline(self):
+        import numpy as np
+        rng = np.random.default_rng(4)
+        npx, nsk, ncol = 40, 30, 10
+        q = rng.integers(0, 4, npx) * 10.0                     # true charge per pixel [ADU]
+        # resetless: the baseline ramps down within each pixel (P_k, S_k, P_k+1 in time order), steeper per pixel
+        slope = rng.uniform(5, 40, npx)[:, None]
+        t = np.arange(nsk)[None, :]
+        base = 1e5 - slope * (2 * t)
+        ped, sig = base, base - slope - q[:, None]             # S_k half-way between P_k and P_k+1, minus the charge
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "img_4x10x30_1x1_L1_101_x.RJ45ADCDATA0")
+            _l1_file(f, ped, sig, ncol)
+            std, *_ = self.RD.l1_skip_means(f, ncol, nsk, 0, [nsk], "standard")
+            cts, *_ = self.RD.l1_skip_means(f, ncol, nsk, 0, [nsk], "cts")
+        truth = q.reshape(-1, ncol)
+        self.assertGreater(np.abs(std[nsk] - truth).mean(), 5.0)          # standard CDS: biased by the ramp
+        self.assertLess(np.abs(cts[nsk] - truth).max(), 0.05)              # CTS: the ramp cancels
+
+    def test_auto_picks_cts_on_a_resetless_ramp(self):
+        import numpy as np
+        rng = np.random.default_rng(8)
+        npx, nsk, ncol = 60, 40, 10
+        t = np.arange(2 * nsk + 1)[None, :]                       # P0 S0 P1 S1 ... in time order
+        base = 1e5 - 3000 * (1 - np.exp(-t / rng.uniform(15, 40, (npx, 1))))   # the output ramps down, no reset
+        base = base + rng.normal(0, 1.0, base.shape)              # white noise per sample
+        ped, sig = base[:, 0:2 * nsk:2], base[:, 1:2 * nsk:2] - 20.0
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "img_6x10x40_1x1_L1_101_x.RJ45ADCDATA0")
+            _l1_file(f, ped, sig, ncol)
+            mode, s1 = self.RD.choose_cds(f, ncol, nsk, 0)
+        self.assertEqual(mode, "cts")
+        self.assertLess(s1["cts"], 0.5 * s1["standard"])
+
+    def test_skip_variance_finds_the_transient(self):
+        import numpy as np
+        rng = np.random.default_rng(5)
+        npx, nsk, ncol = 200, 60, 20
+        noise = rng.normal(0, 2.0, (npx, nsk))
+        noise[:, :4] += rng.normal(0, 6.0, (npx, 4))           # the first 4 skips are noisier (a transient)
+        base = np.full((npx, nsk), 1e5)
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "img_10x20x60_1x1_L1_101_x.RJ45ADCDATA0")
+            _l1_file(f, base, base - 50 - noise, ncol)
+            _, _, _, D = self.RD.l1_skip_means(f, ncol, nsk, 0, [nsk])
+        dg = self.RD.l1_diagnostics(D, 0, nsk)
+        self.assertIn(dg["suggested_ndcmpre"], (5, 7))
+        self.assertAlmostEqual(dg["skip_variance"]["10"], 4.0, delta=0.4)
+
+
+class Studies(unittest.TestCase):
+    """the commissioning studies' calculations (dc_model, illumination, scan, correlated_noise, ccd_metrics)."""
+
+    @classmethod
+    def setUpClass(cls):
+        for d in ("commissioning", "engine", "clustering"):
+            p = os.path.join(SW, d)
+            if p not in sys.path:
+                sys.path.insert(0, p)
+
+    def test_dc_model_recovers_the_parts(self):
+        import dc_model as DM
+        a, b, c = 0.002, 0.01, 0.05
+        pts = [dict(npbin=pb, nsbin=sb, lam=a * pb * sb + b * sb + c, lam_err=0.001, used=True, exposure_s=0)
+               for pb, sb in ((100, 1), (100, 2), (100, 5), (100, 10), (1, 1), (10, 1), (20, 1), (30, 1))]
+        f = DM.fit_binning(pts)
+        self.assertTrue(f["model"].startswith("a NPBIN NSBIN"))
+        for k, v in (("a", a), ("b", b), ("c", c)):
+            self.assertAlmostEqual(f[k], v, places=6)
+        ex = DM.fit_exposure([dict(npbin=1, nsbin=1, nrow=16, ncol=6300, ndcm=500, exposure_s=h * 3600,
+                                   lam=0.001 + 2e-4 * h, used=True) for h in (0, 2, 4, 8)])
+        (v,) = ex.values()
+        self.assertAlmostEqual(v["rate_e_per_pix_day"], 2e-4 * 24, places=6)
+
+    def test_ptc_gain(self):
+        import numpy as np
+        import illumination as IL
+        g, noise = 1.3, 2.0
+        rng = np.random.default_rng(6)
+        pts = []
+        for e in (200, 500, 1000, 2000):                        # electrons per pixel at four LED levels
+            x = g * rng.poisson(e, 4000) + rng.normal(0, noise, 4000)
+            pts.append((x.mean(), x.var(ddof=1)))
+        r = IL.ptc(pts, noise)
+        self.assertAlmostEqual(r["gain_median"], g, delta=0.05)
+        self.assertAlmostEqual(r["gain_fit"], g, delta=0.1)
+
+    def test_scan_keys_and_groups(self):
+        import scan as SC
+        import correlated_noise as CN
+        ims = [dict(stem=f"i{k}", meta=dict(VCLK=k, DATEINI="2026-12-14T10:00:00", NCOL=640, NROW=480, NAME=f"x{k}"))
+               for k in range(3)]
+        self.assertIn("VCLK", SC.keys_auto(ims))
+        self.assertNotIn("DATEINI", SC.keys_auto(ims))
+        g = CN.groups(ims)
+        self.assertEqual(len(g[0]), 3)                           # one synchro group of the three, then each alone
+        self.assertEqual(len(g), 4)
+
+    def test_deferred_charge(self):
+        import numpy as np
+        import ccd_metrics as CM
+        rng = np.random.default_rng(7)
+        q = rng.normal(0, 0.1, (200, 300))
+        rs, cs = rng.integers(2, 198, 300), rng.integers(2, 298, 300)
+        q[rs, cs] = 500.0
+        q[rs, cs - 1] += 5.0                                     # 1 % deferred into the pixel read after (lower column)
+        out = CM.deferred(q, 300)
+        self.assertAlmostEqual(out["deferred_x"], 0.01, delta=0.002)
+        self.assertAlmostEqual(out["deferred_y"], 0.0, delta=0.002)
+
+
 if __name__ == "__main__":
     unittest.main()

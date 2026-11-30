@@ -90,12 +90,52 @@ def parse_skips(text, nskip, skip_first):
     return [n for n in want if 0 < n <= avail], [n for n in want if n > avail or n <= 0]
 
 
-def l1_skip_means(path, ncol, nskip, skip_first, ns):
+CDS_MODES = ("standard", "cts")
+SKIPVAR_K = (0, 1, 2, 3, 5, 7, 10, 15, 20, 30, 50, 100)   # first skips left out for the skip-variance study (NDCMPRE);
+                                                         # only those leaving >= 20 skips (fewer: a noisy variance)
+
+
+def skip_values(pm, sm, cds="standard"):
+    """per-skip pixel values [ADU] from the pedestal / signal window means (pixels x skips):
+    standard CDS  P_k - S_k;
+    cts           resetless readout, correlated triple sampling: (P_k + P_k+1) / 2 - S_k (the pedestals before and
+                  after the signal, so a drifting baseline, e.g. the output's ramp without a reset, cancels to first
+                  order); the last skip's P_k+1 is extrapolated linearly from P_k-1, P_k."""
+    if cds == "standard":
+        return pm - sm
+    if cds != "cts":
+        raise ValueError(f"cds {cds!r}: one of {CDS_MODES}")
+    nxt = np.empty_like(pm)
+    nxt[:, :-1] = pm[:, 1:]
+    nxt[:, -1] = 2 * pm[:, -1] - pm[:, -2] if pm.shape[1] > 1 else pm[:, -1]
+    return (pm + nxt) / 2 - sm
+
+
+def choose_cds(path, ncol, nskip, skip_first, rows=12):
+    """'auto': the per-skip formula whose averaged pixels (all skips) spread less from pixel to pixel on the first rows
+    of one channel (robust: 1.4826 MAD after each row's median, so events do not count), and both spreads [ADU]. With a
+    reset before every skip, cts adds the reset noise (several times worse on the 2026-10-06 standard file); in a
+    resetless readout, standard CDS leaves each pixel the ramp of its baseline as an offset (worse). Returns (mode,
+    {mode: spread})."""
+    s = {}
+    m = nskip - skip_first
+    for mode in CDS_MODES:
+        means, nr, _, _ = l1_skip_means(path, ncol, nskip, skip_first, [m], mode, max_rows=rows)
+        x = means[m]
+        if not nr or not np.isfinite(x).any():
+            s[mode] = float("inf")
+            continue
+        x = x - np.nanmedian(x, axis=1, keepdims=True)
+        s[mode] = float(1.4826 * np.nanmedian(np.abs(x)))
+    return min(s, key=s.get), s
+
+
+def l1_skip_means(path, ncol, nskip, skip_first, ns, cds="standard", max_rows=None):
     """Mean over skips [skip_first, skip_first + N) of every pixel, for every N in ns, from one channel's level-1
     file, read row by row (memory map). Layout and checks as decode_l1.read_l1 (skip headers, EPIX, per-skip sums
-    against the trailer's sum; window means with each window's own sample count). Returns ({N: (rows, ncol)
-    array [ADU], nan where a pixel fails a check}, complete rows, problems); a row cut by the end of the file is
-    left out."""
+    against the trailer's sum; window means with each window's own sample count); per-skip values by skip_values
+    (cds: standard or cts). Returns ({N: (rows, ncol) array [ADU], nan where a pixel fails a check}, complete rows,
+    problems); a row cut by the end of the file is left out."""
     import decode_l1 as L1
     w = np.memmap(path, dtype=">u4", mode="r")
     pix = 4 * nskip + 2 + L1.TRAILER
@@ -109,9 +149,10 @@ def l1_skip_means(path, ncol, nskip, skip_first, ns):
     m_used = nskip - skip_first
     blocks = [b for b in (1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096) if 2 * b <= m_used]
     D = dict(transient=np.zeros(nskip), n_pix=0, spec=np.zeros(m_used // 2 + 1), sd1=[], drift=[], row_med=[],
-             col_sum=np.zeros(ncol), col_n=np.zeros(ncol), allan={b: [] for b in blocks})
+             col_sum=np.zeros(ncol), col_n=np.zeros(ncol), allan={b: [] for b in blocks},
+             skipvar={k: [] for k in SKIPVAR_K if k <= nskip - min(20, nskip - 3)}, cds=cds)
     o = int(first[0])
-    while True:
+    while max_rows is None or r < max_rows:
         # a row starts after its LINE markers: one per vertical shift (NPBIN of them in a binned image, the first
         # NPBIN - 1 with no pixels), then NCOL pixel records of 4 x NDCM + 2 + 13 words (binned or not)
         if o >= len(w) or int(w[o]) != L1.LINE:
@@ -136,7 +177,7 @@ def l1_skip_means(path, ncol, nskip, skip_first, ns):
         good &= tot == (sig - ped).sum(axis=1)
         if not good.all():
             problems.append(f"row {r}: {int((~good).sum())} of {ncol} pixels fail the layout checks (set to nan)")
-        v = ped / np.maximum(counts[:, 0::2], 1) - sig / np.maximum(counts[:, 1::2], 1)     # (ncol, nskip) ADU
+        v = skip_values(ped / np.maximum(counts[:, 0::2], 1), sig / np.maximum(counts[:, 1::2], 1), cds)   # (ncol, nskip) ADU
         _diagnose(D, v[good], v[good][:, skip_first:], np.flatnonzero(good), blocks)
         cs = np.cumsum(v[:, skip_first:], axis=1)
         for m in ns:
@@ -166,6 +207,10 @@ def _diagnose(D, v_all, v, cols, blocks):
         nb = v.shape[1] // b
         bm = v[:, :nb * b].reshape(len(v), nb, b).mean(axis=2)
         D["allan"][b].append(float(np.median(np.sqrt(np.mean(np.diff(bm, axis=1) ** 2, axis=1) / 2))))
+    for k in D.get("skipvar", {}):                       # variance of a pixel's skips, the first k left out:
+        pv = np.var(v_all[:, k:], axis=1, ddof=1)        # the mean (unbiased) without pixels with an event or an
+        pv = pv[pv < 5 * np.median(pv)]                  # excursion in their skips (> 5 x the median)
+        D["skipvar"][k].append((float(pv.sum()), int(pv.size)))
 
 
 def l1_diagnostics(D, skip_first, nskip):
@@ -187,7 +232,18 @@ def l1_diagnostics(D, skip_first, nskip):
     f = np.fft.rfftfreq(m)                                      # cycles per skip
     spec = np.sqrt(D["spec"] / n / m)
     rslope = float(np.polyfit(np.arange(len(rows)), rows, 1)[0]) if len(rows) > 2 else float("nan")
-    return dict(sigma1_adu=s1, transient=tr.tolist(), transient_limit=lim, settle_skips=settle,
+    sv, nv = {}, {}
+    for k, v in D.get("skipvar", {}).items():
+        if v and sum(b for _, b in v):
+            sv[k], nv[k] = sum(a for a, _ in v) / sum(b for _, b in v), sum(b for _, b in v)
+    ndcmpre = None
+    if sv:          # fewest first skips left out with the variance within max(2 %, 3 errors) of the last setting kept
+        kref = max(sv)
+        ref = sv[kref]
+        err = ref * np.sqrt(2.0 / max(nv[kref] * (nskip - kref - 1), 1))
+        ndcmpre = next((k for k in sorted(sv) if abs(sv[k] - ref) <= max(0.02 * ref, 3 * err)), kref)
+    return dict(cds=D.get("cds", "standard"), skip_variance={str(k): v for k, v in sv.items()},
+                suggested_ndcmpre=ndcmpre, sigma1_adu=s1, transient=tr.tolist(), transient_limit=lim, settle_skips=settle,
                 allan={str(b): v for b, v in allan.items()}, allan_white_ratio_at_max=(
                     allan[max(allan)] / (s1 / np.sqrt(max(allan))) if allan else float("nan")),
                 drift_median_adu=float(np.median(D["drift"])) if D["drift"] else float("nan"),
@@ -203,7 +259,7 @@ def plot_l1_diagnostics(dg, out, title):
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     plt.rcParams["text.usetex"] = False
-    fig, ax = plt.subplots(2, 3, figsize=(16, 8.5))
+    fig, ax = plt.subplots(2, 4, figsize=(21, 8.5))
     tr = np.array(dg["transient"])
     k = np.arange(len(tr))
     a = ax[0, 0]
@@ -229,12 +285,24 @@ def plot_l1_diagnostics(dg, out, title):
     a = ax[1, 1]
     a.plot(dg["col_levels"], lw=0.7)
     a.set(xlabel="column", ylabel="mean pixel level [ADU]", title=f"level along the columns (rms {dg['col_rms_adu']:.3g} ADU)")
+    a = ax[0, 3]
+    if dg.get("skip_variance"):
+        kk = np.array(sorted(int(x) for x in dg["skip_variance"]))
+        vv = np.array([dg["skip_variance"][str(x)] for x in kk])
+        a.plot(kk, vv, "o-", ms=4)
+        a.axhspan(vv[-1] * 0.98, vv[-1] * 1.02, color="0.85")
+        if dg.get("suggested_ndcmpre") is not None:
+            a.axvline(dg["suggested_ndcmpre"], ls=":", color="tab:red")
+    a.set(xlabel="first skips left out (NDCMPRE)", ylabel="mean variance of a pixel's skips [ADU^2]",
+          title=f"skip variance: unbiased from {dg.get('suggested_ndcmpre')} skips left out")
+    ax[1, 3].axis("off")
     a = ax[1, 2]
     a.text(0.02, 0.95, "\n".join([f"pixels: {dg['pixels']}", f"sigma_1 (single skip): {dg['sigma1_adu']:.3f} ADU",
                                    f"settles after: {dg['settle_skips']} skips (|transient| < {dg['transient_limit']:.3g} ADU)",
                                    f"drift 2nd - 1st half of a pixel's skips: median {dg['drift_median_adu']:.3g}, rms {dg['drift_rms_adu']:.3g} ADU",
                                    f"Allan / white at the largest N: {dg['allan_white_ratio_at_max']:.2f} (1 = white noise)",
-                                   f"row levels: rms {dg['row_rms_adu']:.3g} ADU, slope {dg['row_slope_adu_per_row']:.3g} ADU/row"]),
+                                   f"row levels: rms {dg['row_rms_adu']:.3g} ADU, slope {dg['row_slope_adu_per_row']:.3g} ADU/row",
+                                   f"CDS: {dg.get('cds', 'standard')}; skip variance within 2 % from NDCMPRE = {dg.get('suggested_ndcmpre')}"]),
            va="top", family="monospace", fontsize=9, transform=a.transAxes)
     a.axis("off")
     fig.suptitle(title, fontsize=11)
@@ -262,7 +330,7 @@ def fits_header(meta):
     return h
 
 
-def l1_to_fits(base, chans, ns_text, skip_first, outdir):
+def l1_to_fits(base, chans, ns_text, skip_first, outdir, cds="standard"):
     """One level-1 image (its channel files chans {ch: path}) -> outdir/avg_<name with N skips>.fits for every N of
     --l1-skips. Missing channels become all-zero extensions (dropped later as 'no CCD signal'), so the extension
     numbers keep matching the channels. Returns ([(N, fits path)], summary lines)."""
@@ -287,15 +355,20 @@ def l1_to_fits(base, chans, ns_text, skip_first, outdir):
     ddir = os.path.join(outdir, stem + "_diagnostics")
     os.makedirs(ddir, exist_ok=True)
     diag = {}
+    if cds == "auto":
+        cds, s1 = choose_cds(chans[min(chans)], ncol, nskip, skip_first)
+        lines.append(f"    per-skip value (--l1-cds auto): {cds} (pixel spread of the averaged first rows of ch{min(chans)}: "
+                     + ", ".join(f"{k} {v:.3g} ADU" for k, v in s1.items()) + ")")
     for ch, p in sorted(chans.items()):
-        m, nr, pr, D = l1_skip_means(p, ncol, nskip, skip_first, ns)
+        m, nr, pr, D = l1_skip_means(p, ncol, nskip, skip_first, ns, cds)
         means[ch], rows[ch] = m, nr
         probs += [f"ch{ch} {x}" for x in pr]
         if D["n_pix"]:
             dg = l1_diagnostics(D, skip_first, nskip)
             diag[ch] = dg
             plot_l1_diagnostics(dg, os.path.join(ddir, f"ch{ch}.png"), f"{stem} channel {ch}")
-            lines.append(f"    ch{ch} diagnostics: sigma_1 {dg['sigma1_adu']:.2f} ADU, transient settles after "
+            lines.append(f"    ch{ch} diagnostics ({cds} CDS): sigma_1 {dg['sigma1_adu']:.2f} ADU, skip variance unbiased "
+                         f"from NDCMPRE = {dg['suggested_ndcmpre']}, transient settles after "
                          f"{dg['settle_skips']} skips, Allan/white at N={max((int(b) for b in dg['allan']), default=0)}: "
                          f"{dg['allan_white_ratio_at_max']:.2f}, pixel drift rms {dg['drift_rms_adu']:.3g} ADU, row slope "
                          f"{dg['row_slope_adu_per_row']:.3g} ADU/row")
@@ -321,6 +394,7 @@ def l1_to_fits(base, chans, ns_text, skip_first, outdir):
         hdr["L1SKIP0"] = (skip_first, "first skip used (0-based)")
         hdr["L1NSKIP"] = (n, "skips averaged")
         hdr["L1ALLSK"] = (nskip, "skips in the level-1 image")
+        hdr["L1CDS"] = (cds, "per-skip value: standard P-S, or cts (P_k+P_k+1)/2-S")
         hdus = [fits.PrimaryHDU(header=hdr)]
         for ch in range(max(4, max(chans) + 1)):
             img = means[ch][n][:nr] if ch in means else np.zeros((nr, ncol))
@@ -335,7 +409,7 @@ def l1_to_fits(base, chans, ns_text, skip_first, outdir):
     return made, lines
 
 
-def convert_l1(paths, ns_text, skip_first, outdir):
+def convert_l1(paths, ns_text, skip_first, outdir, cds="standard"):
     """Every level-1 image among paths (channel files grouped by name) -> FITS images. Returns ([fits paths],
     summary lines)."""
     groups = {}
@@ -344,7 +418,7 @@ def convert_l1(paths, ns_text, skip_first, outdir):
     made, lines = [], []
     for base, chans in sorted(groups.items()):
         try:
-            m, ls = l1_to_fits(base, chans, ns_text, skip_first, outdir)
+            m, ls = l1_to_fits(base, chans, ns_text, skip_first, outdir, cds)
         except Exception as e:                          # report and go on with the other images
             m, ls = [], [f"  {os.path.basename(base)}: FAILED ({type(e).__name__}: {e})"]
         made += [p for _, p in m]

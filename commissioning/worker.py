@@ -12,6 +12,9 @@ report can be written again later without fitting the image again:
     packet_numbers                      options['packet']: packet_report.image_numbers
     sr                                  options['sr'] = (threshold, min length): {ext: sr_images.image_part item}
     hist                                options['hist'] = [pixel range specs]: {ext: [histograms.pixel_part item]}
+    tracks                              options['tracks'] = N: {ext: tracks.worker_part item} (zoom-ins)
+    illum                               options['illum']: {ext: illumination.worker_part item} (LED blocks)
+    geo                                 the image geometry (prescan, first overscan column / row)
 Returns (path, record or None, error text or None).
 """
 import os
@@ -74,15 +77,25 @@ def make_record(path, s, kw, opts):
         rec["packet_numbers"] = {str(k): v for k, v in PR.image_numbers(s, meta).items()}
     gains = {e: c.get("gain") for e, c in s["ccds"].items() if "gain" in c}
     try:
-        rec["metrics"], rec["crosstalk"] = CM.image_metrics(path, gains, (geo["n_cols_prescan"], geo["ccd_cols"], geo["first_overscan_row"]))
+        rec["metrics"], rec["crosstalk"] = CM.image_metrics(path, gains, (geo["n_cols_prescan"], geo["ccd_cols"], geo["first_overscan_row"]),
+                                                          {e: bool(c.get("resolved")) for e, c in s["ccds"].items()})
     except Exception as e:
         rec["metrics"], rec["crosstalk"] = {}, {}
         rec["metrics_error"] = f"{type(e).__name__}: {e}"
+    event_rates(rec["metrics"], s, geo)
     if opts.get("sr"):
         import sr_images as SR
         thr, ml = opts["sr"]
         rec["sr"] = SR.image_part(path, s, geo, meta, thr, ml, {n: summ for n, (summ, _, _) in per_ext.items()})
         rec["sr_settings"] = [thr, ml]
+    rec["geo"] = {k: v for k, v in geo.items() if isinstance(v, (int, float, bool))}
+    for key, mod, fn in (("tracks", "tracks", "worker_part"), ("illum", "illumination", "worker_part")):
+        if opts.get(key):
+            try:
+                m_ = __import__(mod)
+                rec[key] = m_.worker_part(s, opts[key]) if key == "tracks" else m_.worker_part(s, geo)
+            except Exception as e:                    # the record still holds everything else
+                rec[key + "_error"] = f"{type(e).__name__}: {e}"
     if opts.get("hist"):
         import histograms as H
         try:
@@ -91,6 +104,28 @@ def make_record(path, s, kw, opts):
             rec["hist_error"] = f"{type(e).__name__}: {e}"
     rec["summary"] = strip(s)
     return rec
+
+
+def event_rates(metrics, s, geo):
+    """events_per_mpix (clusters of the first cluster output per million active pixels) and event_rate_ratio (that over
+    the median of the image's other CCDs, which are read at the same time): a CCD with far fewer events than its
+    neighbours points to a missing clock or bias. Added to metrics in place."""
+    import numpy as np
+    rate = {}
+    for e, c in s["ccds"].items():
+        outs = [v for v in c.values() if isinstance(v, dict) and "n_clusters" in v]
+        img = c.get("e_img")
+        if not outs or img is None:
+            continue
+        rows = img.shape[0] - geo.get("id_row_start", 0) - max(img.shape[0] - geo.get("first_overscan_row", img.shape[0]), 0)
+        n_act = max(rows, 1) * max(geo["ccd_cols"] - geo["n_cols_prescan"], 1)
+        rate[e] = outs[0]["n_clusters"] / n_act * 1e6
+    for e, r in rate.items():
+        others = [v for k, v in rate.items() if k != e]
+        m = metrics.setdefault(e, {})
+        m["events_per_mpix"] = float(r)
+        if others and np.median(others) > 0:
+            m["event_rate_ratio"] = float(r / np.median(others))
 
 
 def image_job(task):

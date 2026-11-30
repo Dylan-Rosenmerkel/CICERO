@@ -46,10 +46,11 @@ number of skips), skip-resolved raw FITS files (averaged first), level-0 traces 
 | gain-corrected energies (g(n)) | `... --gain-correction [pooled\|per-image\|both]` | `gain_vs_charge/`, `root_gaincorr*/` |
 | Fe-55 analysis | `... --composite --module-list modules.csv` | `composite/`: K-alpha / K-beta fits front and back per CCD, CTI, plots, `energy_summary.csv` |
 | histograms in given ranges | `... --hist pixels:-1:5 --hist clusters:5:7` | `hist/`: per image and CCD, binning chosen automatically (CSV, PNG, `index.html`) |
+| commissioning studies | `... --tracks`, `--illumination`, `--correlated-noise`, `--skip-variance`, `--dc-model`, `--scan auto` | their own folders: zoom-ins on tracks, LED uniformity, correlated noise, NDCMPRE, serial register vs active dark current, parameter scans ([commissioning plan](docs/COMMISSIONING_PLAN.md)) |
 | fits only | `... --no-clusters` | no cluster files (much faster) |
 | CCDs without an electron comb | `... --gain 1.3`, `--gain EXT1=1.3,EXT4=0.82` or `--gain-file gains.json` | flagged in `summary.txt` |
 | L0 traces / PSD traces | `run_CICERO traces.txt` | `packet/` (trace view and noise spectrum per module), `L0/` |
-| L1 images | `run_CICERO l1.txt --l1-skips 1,10,100,1000` | `L1/`: one FITS per number of skips, noise vs N; then processed as images |
+| L1 images | `run_CICERO l1.txt --l1-skips 1,10,100,1000` | `L1/`: one FITS per number of skips, noise vs N, skip variance vs NDCMPRE; standard or resetless (CTS) readout chosen automatically; then processed as images |
 | commissioning packet | `run_CICERO packet.txt --packet --module-list modules.csv` | `packet/` |
 | dark current over a series | `run_CICERO series.txt --dc-series [--dc-limit X]` | `dc_series/` |
 | defect maps | `run_CICERO images.txt --defect-map` | `defects/` |

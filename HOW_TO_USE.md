@@ -70,6 +70,14 @@ run_CICERO images.txt --stitch time
 run_CICERO traces.txt                                 # L0 traces / PSD traces -> packet/ pages and L0/
 run_CICERO l1.txt --l1-skips 1,10,100,1000            # L1 images -> one FITS per number of skips -> processed
 
+# commissioning studies (each writes its own folder with an index.html; see docs/COMMISSIONING_PLAN.md)
+run_CICERO imgs.txt --tracks                          # zoom-ins on clusters, widths vs the diffusion limit
+run_CICERO led.txt --illumination                     # LED / hot wire: uniformity, photon-transfer gain
+run_CICERO synchro.txt --correlated-noise             # noise correlation between channels and modules
+run_CICERO avg_and_var.txt --skip-variance            # skip variance vs NDCMPRE (avg_ and var_ images)
+run_CICERO runs.txt --dc-model                        # dark current: serial register vs active area, rate vs exposure
+run_CICERO scan.txt --scan auto                       # numbers vs every header value that changes (or KEY, or time)
+
 # commissioning tools
 run_CICERO packet.txt --packet --module-list modules.csv
 run_CICERO series.txt --dc-series --dc-limit 0.01 --no-clusters
@@ -163,6 +171,7 @@ Module names come from `--module-list`, `--module`, a `..._DMa_DMb_DMc_...` data
 |---|---|---|
 | `--l1-skips auto\|N,N,...` | `auto` (1, 2, 5, 10, ... and all) | level-1 images: one FITS image per number of skips |
 | `--l1-skip-first K` | 0 | level-1 images: leave out the first K skips of every pixel |
+| `--l1-cds auto\|standard\|cts` | `auto` | level-1 per-skip value: P - S (standard CDS) or (P_k + P_k+1)/2 - S (cts: resetless readout, correlated triple sampling); auto uses the one whose averaged pixels spread less (logged) |
 | `--l0-no-html` | off | level-0 traces: no interactive viewer in `L0/` |
 | `--packet` | off | the list is a commissioning packet: one page per module (`packet/`), no clustering |
 | `--dc-series` | off | dark current over the series (`dc_series/`) |
@@ -172,6 +181,21 @@ Module names come from `--module-list`, `--module`, a `..._DMa_DMb_DMc_...` data
 | `--sr` | off | serial-register images: streaks along a read (`sr/`) |
 | `--sr-threshold N` | 4 | with `--sr`: N × noise |
 | `--sr-min-length PIX` | 3 | with `--sr`: shortest streak |
+
+### Commissioning studies
+
+Each works on the images processed in the run, writes its own folder with an `index.html` (linked from the overview)
+and a CSV, and is reported in `summary.txt`. Not with `--packet`. Step by step for the commissioning phases:
+[docs/COMMISSIONING_PLAN.md](docs/COMMISSIONING_PLAN.md).
+
+| option | output | what it does |
+|---|---|---|
+| `--tracks [N]` | `tracks/` | zoom-ins on up to N (default 8) clusters per kind (brightest, tracks, x-rays, random) per image and CCD; click for a large view with pixel values; cluster width vs energy against the diffusion limit (1.52 px, unbinned) |
+| `--illumination` | `illumination/` | LED / hot wire: mean level and uniformity per CCD (blocks), the array map, photon-transfer gain; `gains_ptc.json` for `--gain-file` |
+| `--correlated-noise` | `correlated_noise/` | images read at the same time (start within 10 s, same size) and each image's own channels: pixel-noise correlation (charge masked) and row-to-row baseline-change correlation for every pair; slow drifts given apart |
+| `--skip-variance` | `skip_variance/` | var_ images (put their avg_ images in the same list): what they hold (variance or std, from the avg_ image's noise), skip variance vs NDCMPRE; with level-1 data the curve from every skip |
+| `--dc-model` | `dc_model/` | dark charge per binned pixel = a NPBIN NSBIN + b NSBIN + c over the run's binnings (an assumed model); rate from images of one setting with different exposures; serial-register measures from the overscan columns and the rows after the CCD |
+| `--scan KEY[,KEY]\|auto\|time` | `scan/` | every CCD's noise, gain, dark charge, pedestal level, CTI, serial-register dark charge, events vs header values (auto: all that change) or time (drifts) |
 
 ### Campaigns and reviews
 
@@ -224,6 +248,7 @@ compare with earlier behaviour.
 | `root/` | cluster files, one per CCD (`panaSKImg_clustersRec_<image>_ext<n>.root`); `root_files.txt` lists them |
 | `root_gaincorr*/`, `gain_vs_charge/` | with `--gain-correction` |
 | `hist/` | with `--hist` |
+| `tracks/`, `illumination/`, `correlated_noise/`, `skip_variance/`, `dc_model/`, `scan/` | with the study of the same name |
 | `composite*/` | with `--composite` (`Fe_55_Analysis_Plots/<module>/...`, `energy_summary.csv`) |
 | `fit_quality.csv` | gain, noise, dark current per CCD, errors scaled by sqrt(chi2/ndf) |
 | `native_summary.json` | everything per image and CCD |

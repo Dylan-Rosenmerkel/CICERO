@@ -88,6 +88,25 @@
     "unit": "ADU",
     "warn": null,
     "fail": null
+   },
+   "event_rate_ratio": {
+    "label": "events / other CCDs of the image",
+    "unit": "",
+    "warn": 0.3,
+    "fail": 0.1,
+    "direction": "below"
+   },
+   "cti_x": {
+    "label": "horizontal CTI (first look)",
+    "unit": "per transfer",
+    "warn": null,
+    "fail": null
+   },
+   "cti_y": {
+    "label": "vertical CTI (first look)",
+    "unit": "per transfer",
+    "warn": null,
+    "fail": null
    }
   },
   "flag_levels": {
