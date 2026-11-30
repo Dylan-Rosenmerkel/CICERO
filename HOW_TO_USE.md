@@ -203,8 +203,15 @@ Every image and CCD gets two fits of its pixel-charge histogram (Gaussian electr
 **unmasked** (every active pixel) and **masked** (the pixels of every cluster of >= 3 e- and a 1-pixel halo left out,
 gain held; without cluster files, the pixels above 3 e-). The difference is the charge of the events and their faint
 tails. Both are in `summary.txt`, `fit_quality.csv` (`dc`, `dc_masked`, `chi2ndf_masked`, `masked_pct`) and the
-images overview; the plots side by side in `dc_fits/index.html`, and as PDFs (`*_FitDarkCurrentProcess_DCfit_EXTn.pdf`,
-`*_DCfit_masked_EXTn.pdf`).
+images overview, and as PDFs (`*_FitDarkCurrentProcess_DCfit_EXTn.pdf`, `*_DCfit_masked_EXTn.pdf`).
+
+`dc_fits/index.html` ("Dark current by extension", linked from the overview) puts the extensions next to each other,
+one colour per extension, masked or unmasked fit at a click:
+- **Image** (one module): each extension's dark current with errors against the module median, the pixel-charge
+  histograms of all extensions overlaid, and a table with each extension's difference from the median (> 20 % red);
+- **Array** (one image setting): the latest image of every module, its four extensions side by side;
+- **Trend** (one module): each extension's dark current over the images in time.
+Open a view directly with `dc_fits/index.html#array` or `#trend`.
 
 ### Commissioning studies
 

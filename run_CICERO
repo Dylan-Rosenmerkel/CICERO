@@ -1170,43 +1170,6 @@ def commissioning_studies(run, final, mods_of, files):
     return lines
 
 
-# ---- DC fits page ---------------------------------------------------------------------------------------------
-def dc_fits_page(out, configs):
-    """dc_fits/index.html: every image and CCD of the campaign with its dark-current fit unmasked (every active pixel)
-    and masked (cluster pixels + halo left out): the numbers, both plots side by side (dc_fits/<stem>_<ext>.png, made
-    when the image was processed) and the PDFs."""
-    import report_page as RP
-    d = os.path.join(out, "dc_fits")
-    os.makedirs(d, exist_ok=True)
-    rows, secs = [], []
-    for r in sorted(configs.values(), key=lambda r: r["stem"]):
-        stem, pngs = r["stem"], []
-        for e, c in sorted(r["summary"]["ccds"].items()):
-            if "dc_e" not in c:
-                continue
-            mf = c.get("masked_fit") or {}
-            err = (c.get("fits") or {}).get("final", {}).get("lam", (None, None))[1]
-            rows.append([stem, e, c["dc_e"],
-                         err / c["gain"] if err is not None else None, c.get("chi2ndf"), mf.get("dc_e"), mf.get("dc_err_e"),
-                         mf.get("chi2ndf"), 100 * mf["masked_frac"] if mf.get("masked_frac") is not None else None,
-                         (c["dc_e"] - mf["dc_e"]) if "dc_e" in mf else None, mf.get("error", "")])
-            p = os.path.join(d, f"{stem}_{e}.png")
-            if os.path.isfile(p):
-                pngs.append(p)
-        links = " · ".join(f"<a href='../{RP.esc(stem)}_FitDarkCurrentProcess_DCfit{t}_{e}.pdf'>{e}{' masked' if t else ''} PDF</a>"
-                           for e in sorted(r["summary"]["ccds"]) for t in ("", "_masked"))
-        secs.append((stem, (RP.images(pngs, d) if pngs else "<div class='muted'>no plots (made with the image)</div>")
-                     + f"<div class='muted'>{links}</div>"))
-    RP.write(os.path.join(d, "index.html"), "Dark-current fits: unmasked and masked",
-             ["Every image and CCD: the fit of the pixel-charge histogram (Gaussian electron peaks with Poisson weights) on "
-              "every active pixel (unmasked), and the same fit with every cluster pixel and a 1-pixel halo left out "
-              "(masked: clusters of >= 3 e-, smaller ones are mostly the dark charge itself; without cluster files the pixels "
-              "above 3 e-), gain held. The difference is the charge of the "
-              "events and their surroundings.", "Numbers also in fit_quality.csv and summary.txt."],
-             [("All fits", RP.table(["image", "ext", "DC unmasked [e-/pix]", "+-", "chi2/ndf", "DC masked [e-/pix]",
-                                      "+-", "chi2/ndf", "masked %", "unmasked - masked", "note"], rows))] + secs)
-
-
 # ---- summary ----------------------------------------------------------------------------------------------------
 CHAIN_TEXT = {"agmx": "A_GMX", "crowded": "A_GMX crowded mode", "unmodelled": "A_GMX unmodelled (hysteresis)",
               "threshold": "threshold clusterer"}
@@ -1378,7 +1341,9 @@ def render_all(run, crit, mods_of, fresh, scope, refresh=False):
                      masked_pct=100 * mf["masked_frac"] if mf.get("masked_frac") is not None else None,
                      masked_note=mf.get("error", ""))
             rows.append(dict(image=r["stem"], ext=e, gain_held=e in r["held"], **q))
-    dc_fits_page(out, configs)
+    import dc_compare as DCC                     # dc_fits/index.html: the dark current of each extension vs the others
+    by_stem = {c["stem"]: c for c in cores.values()}
+    DCC.write(os.path.join(out, "dc_fits"), DCC.entries(configs, mods_of, by_stem.get))
     with open(os.path.join(out, "native_summary.json"), "w") as fh:
         json.dump([c["summary"] for c in cores.values()], fh, indent=1, default=str)
     roots = file_list(run.dirs["root"])

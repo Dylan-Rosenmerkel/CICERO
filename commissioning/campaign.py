@@ -596,7 +596,8 @@ def images_overview(camp, records, crit, mods_of, path, back):
 # =============================================================================
 # the campaign index: every tool per CCD
 # =============================================================================
-STUDIES = [("dc_fits", "DC fits", "every image and CCD: the dark-current fit unmasked and with the clusters masked"),
+STUDIES = [("dc_fits", "Dark current by extension", "every image: each extension's dark current (masked and unmasked fits) "
+                                                        "next to the others, histograms overlaid, array and trend views"),
            ("hist", "Histograms", "--hist: pixel charge and cluster energy, binning chosen per histogram"),
            ("tracks", "Track gallery", "--tracks: zoom-ins on clusters, widths vs the diffusion limit"),
            ("illumination", "Illumination", "--illumination: LED / hot-wire uniformity, photon-transfer gain"),

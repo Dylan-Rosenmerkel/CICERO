@@ -1338,6 +1338,7 @@ def process_image(path, out_dir, curve=None, clusterer="threshold", thresholds="
         #         MASK_E e-), with the same settings and the gain held, so the two dark charges differ only by the
         #         charge of the events and their surroundings.
         rec["masked_fit"] = masked_dc_fit(ps, e_img, active, fit, gain, clus_px, outputs[0][0] if outputs else None)
+        rec["dc_hist"] = dc_histograms(ps, active, fit, gain, rec["masked_fit"])
         if plots and write and "error" not in rec["masked_fit"]:
             write_masked_plots(out_dir, stem, ext, ps, active, fit, rec["masked_fit"], r, h0, args)
         rec["masked_fit"].pop("_fit", None)
@@ -1430,6 +1431,35 @@ def masked_dc_fit(ps, e_img, active, fit, gain, clus_px, src_key):
                     mask=src, pixels=int(fm.sum()), final={p: mf[p] for p in FIT_PARAMS + ["chi2", "ndf"]},
                     _fit=mf, _mask=fm)
     except Exception as e:                               # the unmasked fit and everything else stand
+        return dict(error=f"{type(e).__name__}: {e}")
+
+
+def dc_histograms(ps, active, fit, gain, mrec, hi_e=5.5, max_bins=400):
+    """the pixel-charge histograms of both dark-current fits in electrons, for the DC-fits page (extensions overlaid):
+    dict(x0, bin, n_unmasked, n_masked, counts_unmasked, counts_masked, model_unmasked, model_masked) - counts per bin
+    from -0.5 e- to hi_e, the fitted models at the bin centres (all peaks up to hi_e), bin = noise / 4 (>= 0.01 e-)."""
+    try:
+        s = fit["settings"]
+        b = max(round(fit["sigma"][0] / gain / 4, 3), 0.01)
+        nb = min(int((hi_e + 0.5) / b), max_bins)
+        b = (hi_e + 0.5) / nb
+        edges = -0.5 + b * np.arange(nb + 1)
+        c_adu = (edges[:-1] + b / 2) * gain
+        out = dict(x0=-0.5, bin=b)
+        for tag, f_, m in (("unmasked", fit, fit_mask(ps.shape, active, s)), ("masked", mrec.get("_fit"), mrec.get("_mask"))):
+            if f_ is None or m is None:
+                continue
+            x = ps[m] / gain
+            y, _ = np.histogram(x, edges)
+            p = [f_[k][0] for k in FIT_PARAMS]
+            npk = max(s["n_peaks"], int(np.ceil(hi_e)) + 2)
+            fit_bin = (s["x_max"] - s["x_min"]) / max(f_["n_bins"], 1)
+            model = comb_model(c_adu, p, npk) * (b * gain / fit_bin)
+            out[f"n_{tag}"] = int(m.sum())
+            out[f"counts_{tag}"] = y.astype(int).tolist()
+            out[f"model_{tag}"] = [round(float(v), 3) for v in model]
+        return out
+    except Exception as e:                                # the page then shows the numbers only
         return dict(error=f"{type(e).__name__}: {e}")
 
 
