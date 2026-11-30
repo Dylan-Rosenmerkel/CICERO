@@ -38,7 +38,7 @@ def strip(s):
         c = {k: v for k, v in c.items() if k not in ARRAYS}
         for k, v in list(c.items()):
             if isinstance(v, dict) and "table" in v:
-                c[k] = {kk: vv for kk, vv in v.items() if kk != "table"}
+                c[k] = {kk: vv for kk, vv in v.items() if kk not in ("table", "q_img")}
         out["ccds"][e] = c
     return out
 

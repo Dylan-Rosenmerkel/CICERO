@@ -5,10 +5,13 @@ and what to look at. Put every packet of one cooldown into one campaign folder (
 list (`--module-list modules.csv`) on the first run; a later run adds only the new files. A study (`--tracks`,
 `--illumination`, ...) works on the images of the run it is given in.
 
+Each phase has a preset that switches on its options: `--phase 1`, `--phase 2`, `--phase 3` (options you give
+yourself win). Every image always gets its dark-current fit unmasked and with the clusters masked (`dc_fits/`).
+
 Status of each tool: tested on real data unless it says otherwise; see [STATUS.md](STATUS.md). Limits are
 placeholders until the group sets them (`--criteria FILE`).
 
-## Phase 1: basic tests of the CCD modules (shielding open)
+## Phase 1: basic tests of the CCD modules (shielding open) -- `--phase 1`
 
 | Step (slides) | Command | Look at |
 |---|---|---|
@@ -26,32 +29,27 @@ placeholders until the group sets them (`--criteria FILE`).
 | Hot pixels / columns (>= 6 full-array images) | `run_CICERO img4.txt --defect-map --campaign DIR` | `defects/` |
 | LED / hot wire | `run_CICERO led.txt --illumination` | `illumination/`: uniformity per CCD and over the array, photon-transfer gain (`gains_ptc.json` -> `--gain-file`) |
 
-## Phase 2: dark current (shielding closed)
+## Phase 2: dark current (shielding closed) -- `--phase 2`
 
 | Step (slides) | Command | Look at |
 |---|---|---|
-| SR measurement: continuous runs 16x6300 100x1, 32x3150 100x2, 80x1260 100x5, 160x630 100x10 | `run_CICERO sr_runs.txt --campaign DIR --dc-series --dc-model` | `dc_series/` (rate vs time), `dc_model/` (serial register vs active area: the binning fit and the direct measures: overscan columns, rows after the CCD, first / last columns) |
-| Active area: 16x6300 100x1, exposure 0 / 2 / 4 / 8 h | `run_CICERO exp.txt --dc-model` | `dc_model/`: dark charge vs exposure -> rate (e-/pix/day) and the charge made without exposure |
-| Continuous 1x1 (2 days to steady state), 10x1, 20x1, 30x1 | `run_CICERO cont.txt --campaign DIR --dc-series --dc-model` | `dc_series/` (settling plateau), `dc_model/` (vs NPBIN) |
+| SR measurement: continuous runs 16x6300 100x1, 32x3150 100x2, 80x1260 100x5, 160x630 100x10 | `run_CICERO sr_runs.txt --campaign DIR --phase 2` | `dc_fits/` (each image's fit, unmasked and masked), `dc_series/` (rate vs time), `images/` (dark charge in the overscan columns and in the rows after the CCD) |
+| Active area: 16x6300 100x1, exposure 0 / 2 / 4 / 8 h | `run_CICERO exp.txt --campaign DIR --phase 2` | `dc_fits/`, `dc_series/`: each image's dark charge and rate |
+| Continuous 1x1 (2 days to steady state), 10x1, 20x1, 30x1 | `run_CICERO cont.txt --campaign DIR --phase 2` | `dc_series/` (settling plateau), `dc_fits/` |
 | Pedestal drifts / instabilities, variance | `... --scan time` | `scan/`: pedestal level, noise, dark charge vs time per CCD |
 | Temperature cycles (reproducibility) | `--dataset cooldown2` on the second cycle | each tool's overview: one view per data set |
 
-The dark-current model (`dc_model`) is an assumption until the group fixes one: lambda per binned pixel = a NPBIN
-NSBIN + b NSBIN + c (a: active area per unbinned pixel, b: serial register per column summed, c: per read). Every
-point is in `dc_model/points.csv` for another model.
-
-## Phase 3: optimisation for the science run
+## Phase 3: optimisation for the science run -- `--phase 3`
 
 | Step (slides) | Command | Look at |
 |---|---|---|
 | Parameter scans (horizontal clocks; CTI vs SR dark current) | `run_CICERO scan.txt --scan auto` (or `--scan KEY1,KEY2`) | `scan/`: every CCD's noise, gain, dark charge, CTI, SR dark charge, events vs each header value that changes |
-| Vertical / horizontal binning science-run tests | `run_CICERO bin.txt --campaign DIR --dc-model --tracks` | `images/`, `dc_model/`, `tracks/` (widths in bins; `agmx_sxy_px` in the cluster files for depth cuts) |
+| Vertical / horizontal binning science-run tests | `run_CICERO bin.txt --campaign DIR --phase 3` | `images/`, `dc_fits/`, `tracks/` (widths in bins; `agmx_sxy_px` in the cluster files for depth cuts) |
 | Resetless / charge-accumulating ("dumpless") readout | `run_CICERO l1.txt --l1-cds cts` | `L1/` (noise vs N with CTS) |
 
 ## Input still needed
 
 - An example resetless L1 file (the per-skip layout is assumed to be the same as the standard L1 files).
-- The dark-current model the group wants for the serial-register / active-area split.
 - What the var_ images hold (the skip-variance study tells it from the data when the avg_ image is in the same run).
 - LED / hot-wire settings (level, exposure) and what "uniform" should mean.
 - The header keywords of the clock voltages and timings in the Phase 3 scans (`--scan auto` finds them meanwhile).

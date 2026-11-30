@@ -28,7 +28,9 @@ the open items are in [CICERO_plan_binned_crowded.md](CICERO_plan_binned_crowded
 | skip variance / NDCMPRE (2026-11-30) | synthetic L1 with a 4-skip transient; a synthetic var_ image | suggested NDCMPRE 5 for a 4-skip transient; what var_ holds is told from the avg_ image's noise. No real var_ image yet |
 | `--tracks` (2026-11-30) | DM21-23 Image_5 synchro set, ACM 106 Image_3 to 7 | 288 zoom-ins; for X-rays the charge in the stamp matches the cluster energy (median 1.02) |
 | `--correlated-noise` (2026-11-30) | DM21 / DM22 / DM23 Image_5 read at the same time | pixel noise correlated 6-12 % between CCDs of one module, 1-3 % between modules; row-to-row baseline changes ~0.06 |
-| `--dc-model`, `--scan` (2026-11-30) | ACM 106 Image_3 / 4 / 5 / 6 / 7 (binnings 1x1, 1x10, 10x1); synthetic parts | the fit recovers a, b, c and the exposure rate exactly on synthetic points; this real set (different exposures and readouts, a 1-skip image left out) cannot separate the parts: the Phase 2 runs (one timeline, several binnings) are needed |
+| `--scan` (2026-11-30) | ACM 106 Image_3 / 4 / 5 / 6 / 7; DM21-23 synchro set | finds the changing keywords (e.g. NPBIN, NSBIN, NDCM, VTRANSF) and plots every CCD's numbers against them |
+| masked / unmasked DC fits (2026-11-30) | DM21-23 Image_5 (Fe-55); synthetic dark charge with injected event tails | masked fit within 0.004 e-/pix of the true dark current where the unmasked is +60 % high; on Image_5 0.117 -> 0.086 e-/pix with 19-28 % of the pixels masked |
+| `--phase 1/2/3`, gallery with g(n) (2026-11-30) | DM21-23 Image_5 with --gain-correction | Phase 1 options switched on; gallery energies g(n)-corrected (2.2 % above the linear gain, 2.5 % above 10 keV) |
 | `--illumination` (2026-11-30) | synthetic photon-transfer points; runs on real (non-LED) images | PTC gain within 4 % of the true gain; no LED image yet |
 | CTI first look, event-rate check (2026-11-30) | synthetic deferred charge; real images | 1 % deferred charge recovered; values on real underground data are small and noisy (few bright pixels) |
 
@@ -54,7 +56,7 @@ the open items are in [CICERO_plan_binned_crowded.md](CICERO_plan_binned_crowded
 
 14. **No real data yet for:** resetless L1 files, var_ images, LED / hot-wire images, the Phase 2 binning and
     exposure runs, serial-register images (`--sr` is checked on synthetic images only), parameter scans.
-15. **Assumptions to replace:** the dark-current model (a NPBIN NSBIN + b NSBIN + c), the CTI first look (deferred
+15. **Assumptions to replace:** the CTI first look (deferred
     charge behind bright pixels), the correlated-noise flags (|pixel| > 0.05, |baseline change| > 0.5) and the
     event-rate limits (0.3 / 0.1 of the other CCDs) are placeholders.
 

@@ -91,7 +91,10 @@ import native_kernels as K            # noqa: E402
 VERSION = "CICERO-0.3 (2026-11-23)"
 EIGHT = np.ones((3, 3), bool)
 SQ2PI = math.sqrt(2 * math.pi)
-FIT_PARAMS = ["norm", "mu", "sigma", "lam", "gain"]     # order of fit_quality.PARAMS / panaSKImg's fit function
+FIT_PARAMS = ["norm", "mu", "sigma", "lam", "gain"]
+MASK_HALO = 1      # masked dark-current fit: pixels around every cluster pixel left out as well
+MASK_E = 3.0       # ... of the clusters of at least this many electrons (smaller: mostly dark charge itself); without
+                   # cluster files the pixels above this many electrons     # order of fit_quality.PARAMS / panaSKImg's fit function
 AGMX_CLS = {"x-ray": 1, "x-ray diffuse": 2, "low-E": 3, "muon": 4, "worm": 5, "alpha": 6, "big deposit": 7,
             "artifact-row": 8, "artifact-column": 9, "extended": 10, "glow": 11}      # = agmx_root.CLS_CODES
 AGMX_REGIME = {"sparse": 0, "crowded": 1, "unmodelled": 2, "serial": 3, "line": 4}   # = agmx_root.REGIME_CODES
@@ -1200,6 +1203,7 @@ def process_image(path, out_dir, curve=None, clusterer="threshold", thresholds="
         sigma_seed_eV = thr[2] * PANASKIMG_EV          # panaSKImg's unit: sigma [e-] x e2eV
         models = {}                                    # curve -> (g(n) model or None, description)
         thr_clusters = None                            # the threshold clusters do not depend on the curve
+        clus_px = None                                 # (rows, cols) of the first output's cluster pixels (masked fit)
         for key, cl, odir, cv in outputs:
             if cv not in models:
                 model, cdesc = None, None
@@ -1297,6 +1301,12 @@ def process_image(path, out_dir, curve=None, clusterer="threshold", thresholds="
             ncl = off.size - 1
             table = cluster_table(rows, cols, off, E_props, E_fin, E_seed, ps, raw, sigma_seed_eV, thr[3], ccd, nfile,
                                   times, extras) if ncl else {}
+            if key == outputs[0][0] and ncl:
+                # clusters of >= MASK_E electrons only: smaller ones are mostly the dark charge itself (single and
+                # paired dark electrons that the clusterers also group), which the masked fit must keep
+                (xi, off_), (yi, _) = table["pixels_x"][1], table["pixels_y"][1]
+                keep = np.repeat(np.asarray(table["Energy"][1]) * 1000.0 / eV >= MASK_E, np.diff(np.asarray(off_)))
+                clus_px = (np.asarray(yi)[keep] - 1, np.asarray(xi)[keep] - 1)
             t_c2 = time.time()
             cfg = dict(version=VERSION, image=path, ext=ext, clusterer=cl if cl != "auto" else f"auto -> {dec['chain']}",
                        thresholds=rec["thresholds"],
@@ -1319,6 +1329,19 @@ def process_image(path, out_dir, curve=None, clusterer="threshold", thresholds="
                 rec[key]["n_by_finder"] = {k: int((fv == v).sum()) for k, v in FINDER.items()}
             if keep_arrays:
                 rec[key]["table"] = table
+                rec[key]["ev_per_e"] = eV
+                if model is not None:                 # the g(n) image in electrons (the gallery's zoom-ins)
+                    rec[key]["q_img"] = (Q if Q is not None else GVC.electrons_with_anchor(
+                        ps.ravel(), model, g_cal, anchor).reshape(ps.shape))
+        # ---- 7. dark-current fit with the clusters masked. The fit above uses every active pixel (unmasked); this one
+        #         leaves out every cluster pixel and a MASK_HALO-pixel halo (without cluster files: the pixels above
+        #         MASK_E e-), with the same settings and the gain held, so the two dark charges differ only by the
+        #         charge of the events and their surroundings.
+        rec["masked_fit"] = masked_dc_fit(ps, e_img, active, fit, gain, clus_px, outputs[0][0] if outputs else None)
+        if plots and write and "error" not in rec["masked_fit"]:
+            write_masked_plots(out_dir, stem, ext, ps, active, fit, rec["masked_fit"], r, h0, args)
+        rec["masked_fit"].pop("_fit", None)
+        rec["masked_fit"].pop("_mask", None)
         if keep_arrays:
             rec.update(ps=ps, mu_row=mu_row, sig_row=sig_row, e_img=e_img)
         if save_fits and write and outputs:
@@ -1381,6 +1404,72 @@ def characterisation_text(char, ext, dec, rec):
                          dc_e=rec.get("dc_e"), pedestal=rec.get("pedestal"), thresholds=rec.get("thresholds"),
                          masked_columns=rec.get("masked_columns"))
     return json.dumps(_plain(out))
+
+
+def masked_dc_fit(ps, e_img, active, fit, gain, clus_px, src_key):
+    """the dark-current fit with the clusters masked (see process_image, step 7): dict(dc_e, dc_err_e, noise_e, chi2ndf,
+    masked_frac, mask, pixels, final) plus '_fit' / '_mask' for the plots (removed before the record is kept);
+    dict(error=...) when the fit fails (e.g. a flooded CCD with every pixel masked)."""
+    try:
+        cm = np.zeros(ps.shape, bool)
+        if clus_px is not None and len(clus_px[0]):
+            cm[clus_px] = True
+            src = f"the clusters of >= {MASK_E:g} e- ({src_key}) + a {MASK_HALO}-pixel halo"
+        else:
+            cm = e_img > MASK_E
+            src = f"pixels above {MASK_E:g} e- (no cluster files) + a {MASK_HALO}-pixel halo"
+        if cm.any() and MASK_HALO:
+            cm = ndimage.binary_dilation(cm, iterations=MASK_HALO)
+        fm = fit_mask(ps.shape, active, fit["settings"]) & ~cm
+        if fm.sum() < 1000:
+            return dict(error=f"only {int(fm.sum())} pixels left after masking", mask=src)
+        mf = fit_dark_current(ps, fm, fit["settings"], dict(gain=gain, sigma=fit["sigma"][0], lam=max(fit["lam"][0] / gain, 1e-4)),
+                              gain_fixed=gain)
+        return dict(dc_e=mf["lam"][0] / gain, dc_err_e=mf["lam"][1] / gain, noise_e=mf["sigma"][0] / gain,
+                    chi2ndf=mf["chi2"] / max(mf["ndf"], 1), masked_frac=float(cm[active].mean()) if active.any() else None,
+                    mask=src, pixels=int(fm.sum()), final={p: mf[p] for p in FIT_PARAMS + ["chi2", "ndf"]},
+                    _fit=mf, _mask=fm)
+    except Exception as e:                               # the unmasked fit and everything else stand
+        return dict(error=f"{type(e).__name__}: {e}")
+
+
+def write_masked_plots(out_dir, stem, ext, ps, active, fit, mrec, r, h0, args):
+    """base_FitDarkCurrentProcess_DCfit_masked_<ext>.pdf (as the unmasked PDF) and dc_fits/<stem>_<ext>.png: the
+    unmasked and masked fits side by side (the DC-fits page)."""
+    import native_plots as NPL
+    s = fit["settings"]
+    mf, fm = mrec["_fit"], mrec["_mask"]
+    xmax = NPL.plot_range(s, r, getattr(args, "plot_peaks", 5))
+    info = [f"masked: {mrec['mask']}", f"{100 * (mrec['masked_frac'] or 0):.2f} % of the active pixels masked", f"CCD-{ext}"]
+    NPL.dc_fit(os.path.join(out_dir, f"{stem}_FitDarkCurrentProcess_DCfit_masked_{ext}.pdf"), ps[fm], mf, xmax,
+               comb_model, s["n_peaks"], info)
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    os.makedirs(os.path.join(out_dir, "dc_fits"), exist_ok=True)
+    g = fit["gain"][0]
+    fig, ax = plt.subplots(1, 2, figsize=(12, 4), sharey=True)
+    for a, f_, data, lab in ((ax[0], fit, ps[fit_mask(ps.shape, active, s)], "unmasked (all active pixels)"),
+                             (ax[1], mf, ps[fm], "masked (clusters + halo out)")):
+        x0, x1 = s["x_min"], max(s["x_max"], xmax)
+        bs = (s["x_max"] - s["x_min"]) / max(f_["n_bins"], 1)
+        nb = max(int(round((x1 - x0) / bs)), 1)
+        y, edges = np.histogram(data[(data > x0) & (data < x0 + nb * bs)], nb, (x0, x0 + nb * bs))
+        a.step(edges[:-1] / g, y, where="post", color="0.2", lw=0.8)
+        p = [f_[k][0] for k in FIT_PARAMS]
+        xs = np.linspace(s["x_min"], s["x_max"], 500)
+        a.plot(xs / g, comb_model(xs, p, s["n_peaks"]) * (bs / max((s["x_max"] - s["x_min"]) / max(f_["n_bins"], 1), 1e-12)),
+               color="#d62728", lw=1.5)
+        a.set_yscale("log")
+        a.set_ylim(0.6, max(y.max() if y.size else 10, 10) * 2.5)
+        a.set_xlabel("pixel charge [e-]")
+        a.set_title(f"{lab}\nDC {p[3] / g:.4g} +- {f_['lam'][1] / g:.2g} e-/pix, noise {p[2] / g:.3f} e-, "
+                    f"chi2/ndf {f_['chi2'] / max(f_['ndf'], 1):.2f}", fontsize=9)
+    ax[0].set_ylabel("pixels per bin")
+    fig.suptitle(f"{stem} {ext}", fontsize=9)
+    fig.tight_layout()
+    fig.savefig(os.path.join(out_dir, "dc_fits", f"{stem}_{ext}.png"), dpi=90)
+    plt.close(fig)
 
 
 def write_plots(base, ext, ps, active, fit, r, mu_row, sig_row, h0, args):

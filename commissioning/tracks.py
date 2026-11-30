@@ -1,7 +1,9 @@
 """Track gallery (run_CICERO --tracks [N]): zoom-ins on clusters, to see what the events of every CCD look like, and
 their widths against the diffusion expected for a normal CCD.
 
-Per image and CCD the worker cuts stamps of the calibrated image (electrons) around up to N clusters of each kind:
+Per image and CCD the worker cuts stamps of the calibrated image (electrons) around up to N clusters of each kind; with
+--gain-correction the clusters and the image are the g(n)-corrected ones (the gain falls with the charge in a pixel, so
+the energies of bright pixels go up), and every stamp says which ('energy': g(n) or linear gain):
   brightest   the largest energies
   tracks      long, straight clusters (PCA elongation >= 3, >= 15 pixels): muons, electrons
   x-rays      compact clusters of 2-30 keV (<= 40 pixels)
@@ -71,23 +73,32 @@ def worker_part(s, n):
     """{EXTn: dict(stamps=[...], scatter=dict(E, sxy))} from a native summary with its arrays (keep_arrays=True)"""
     out = {}
     for e, c in sorted(s["ccds"].items()):
-        img = c.get("e_img")
-        tabs = [v["table"] for v in c.values() if isinstance(v, dict) and "table" in v]
-        if img is None or not tabs:
+        outs = [(k, v) for k, v in c.items() if isinstance(v, dict) and "table" in v]
+        if c.get("e_img") is None or not outs:
             continue
-        t = tabs[0]
+        gn = [(k, v) for k, v in outs if v.get("q_img") is not None]     # a g(n) output: its clusters and image
+        key, o = gn[0] if gn else outs[0]
+        t, img = o["table"], (o["q_img"] if gn else c["e_img"])
+        lin = outs[0][1]["table"] if gn else None                       # the linear-gain clusters, for comparison
         E = _col(t, "Energy")
         if E is None:
             continue
         cols = {k: _col(t, k) for k in ("Npix", "STD_XY", "STD_X", "STD_Y", "pcaElongation", "pcaLength95", "finder",
                                          "minX", "maxX", "minY", "maxY", "PosX", "PosY", "agmx_cls")}
         stamps = []
+        if lin is not None and _col(lin, "Energy") is not None and len(_col(lin, "Energy")):
+            lx, ly, le = _col(lin, "PosX"), _col(lin, "PosY"), _col(lin, "Energy")
         for kind, idx in pick(t, n).items():
             for i in idx:
+                e_lin = None
+                if lin is not None and _col(lin, "Energy") is not None and len(_col(lin, "Energy")):
+                    d2 = (lx - cols["PosX"][i]) ** 2 + (ly - cols["PosY"][i]) ** 2
+                    j = int(np.argmin(d2))
+                    e_lin = round(float(le[j]), 4) if d2[j] < 1.0 else None   # the same cluster with the linear gain
                 # minX.. are 1-based pixel numbers like pixels_x / pixels_y
                 arr, box, k = stamp(img, cols["minX"][i] - 1, cols["maxX"][i] - 1, cols["minY"][i] - 1, cols["maxY"][i] - 1)
                 raw = np.asarray(arr, np.float16).tobytes()
-                stamps.append(dict(kind=kind, i=int(i), E=float(E[i]), npix=int(cols["Npix"][i]),
+                stamps.append(dict(kind=kind, i=int(i), E=float(E[i]), E_lin=e_lin, npix=int(cols["Npix"][i]),
                                    sxy=_f(cols["STD_XY"], i), sx=_f(cols["STD_X"], i), sy=_f(cols["STD_Y"], i),
                                    elong=_f(cols["pcaElongation"], i), length=_f(cols["pcaLength95"], i),
                                    finder=int(cols["finder"][i]) if cols["finder"] is not None else None,
@@ -97,8 +108,7 @@ def worker_part(s, n):
         sxy = cols["STD_XY"]
         out[e] = dict(stamps=stamps, scatter=dict(E=[round(float(x), 4) for x in E[sel]],
                                                   sxy=[round(float(x), 4) for x in sxy[sel]] if sxy is not None else []),
-                      chain=next((v.get("chain") for v in c.values() if isinstance(v, dict) and "chain" in v), None),
-                      binning=None)
+                      chain=o.get("chain"), energy="g(n)" if gn else "linear gain", output=key)
     return out
 
 
@@ -134,7 +144,7 @@ def write_all(out_dir, parts, binning_of):
             ax.set_xscale("log")
             ax.set_xlabel("cluster energy [keV]")
             ax.set_ylabel("width STD_XY [px" + ("" if nb == (1, 1) else f", {nb[0]}x{nb[1]} bins") + "]")
-            ax.set_title(f"{stem} {e}: {ok.sum()} clusters", fontsize=9)
+            ax.set_title(f"{stem} {e}: {ok.sum()} clusters (energies: {p.get('energy', 'linear gain')})", fontsize=9)
             fig.tight_layout()
             fig.savefig(os.path.join(out_dir, f"widths_{stem}_{e}.png"), dpi=100)
             plt.close(fig)
@@ -143,7 +153,7 @@ def write_all(out_dir, parts, binning_of):
         w.writerow(["image", "ext", "kind", "cluster_index", "energy_keV", "npix", "std_xy_px", "pca_elongation",
                     "pca_length95_px", "pos_x", "pos_y", "stamp_scale"])
         w.writerows(rows)
-    data = [dict(image=stem, ext=e, chain=p.get("chain"), stamps=p["stamps"],
+    data = [dict(image=stem, ext=e, chain=p.get("chain"), energy=p.get("energy", "linear gain"), stamps=p["stamps"],
                  widths=f"widths_{stem}_{e}.png" if p["scatter"]["E"] else None)
             for stem, exts in sorted(parts.items()) for e, p in sorted(exts.items())]
     with open(os.path.join(out_dir, "index.html"), "w") as fh:
@@ -165,7 +175,8 @@ h1{font-size:18px;margin:0 0 4px}.muted{color:var(--muted)}select,button,label{f
 #bc{width:100%;image-rendering:pixelated;background:#000;cursor:crosshair}table{border-collapse:collapse;font-size:12px}td{border:1px solid var(--line);padding:2px 6px}
 </style></head><body>
 <div class="muted"><a href="../index.html">&larr; overview</a></div><h1>Track gallery</h1>
-<div class="muted">Zoom-ins on clusters of every CCD (charge in electrons, asinh colour scale). Click a stamp for a large
+<div class="muted">Zoom-ins on clusters of every CCD (charge in electrons, asinh colour scale; with --gain-correction the
+energies and pixel charges are g(n)-corrected, and the linear-gain energy is shown beside them). Click a stamp for a large
 view: hover for pixel values, the wheel zooms. The width plot shows every cluster's width against its energy; on a normal
 unbinned CCD no X-ray should be wider than the diffusion limit line.</div>
 <div style="margin-top:10px"><select id="img"></select><select id="ext"></select><select id="kind"><option>all kinds</option>
@@ -189,13 +200,13 @@ function refresh(){fill($("img"),uniq(D.map(d=>d.image)));fill($("ext"),uniq(D.f
 function show(){const d=cur(),T=$("thumbs");T.innerHTML="";if(!d)return;const k=$("kind").value;
  if(d.widths){$("wl").href=d.widths;$("wl").textContent="width vs energy plot";}else $("wl").textContent="";
  for(const st of d.stamps.filter(s=>k==="all kinds"||s.kind===k)){const div=document.createElement("div");div.className="th";const cv=document.createElement("canvas");div.appendChild(cv);
-  div.insertAdjacentHTML("beforeend",`<div>${st.kind}: ${st.E.toFixed(2)} keV, ${st.npix} px${st.scale>1?`, x1/${st.scale}`:""}</div>`);draw(cv,st,1);div.onclick=()=>big(st,d);T.appendChild(div);}}
+  div.insertAdjacentHTML("beforeend",`<div>${st.kind}: ${st.E.toFixed(2)} keV${d.energy==="g(n)"?" (g(n))":""}, ${st.npix} px${st.scale>1?`, x1/${st.scale}`:""}</div>`);draw(cv,st,1);div.onclick=()=>big(st,d);T.appendChild(div);}}
 let zoom=1;
 function big(st,d){$("big").style.display="block";$("bt").textContent=`${d.image} ${d.ext}: ${st.kind}, cluster ${st.i}`;zoom=Math.max(2,Math.floor(560/Math.max(st.w,st.h)));
  const render=()=>{const v=draw($("bc"),st,zoom);$("bc").onmousemove=ev=>{const r=$("bc").getBoundingClientRect(),x=Math.floor((ev.clientX-r.left)/r.width*st.w),y=Math.floor((ev.clientY-r.top)/r.height*st.h);
   if(x>=0&&y>=0&&x<st.w&&y<st.h)$("pv").textContent=`column ${st.box[0]+x*st.scale}, row ${st.box[1]+y*st.scale}: ${v[y*st.w+x].toFixed(2)} e-${st.scale>1?" (mean of "+st.scale+"x"+st.scale+")":""}`;};};
  render();$("bc").onwheel=ev=>{ev.preventDefault();zoom=Math.max(1,Math.min(40,zoom+(ev.deltaY<0?1:-1)));render();};
- const p=[["energy [keV]",st.E],["pixels",st.npix],["width STD_XY [px]",st.sxy],["STD_X / STD_Y [px]",`${st.sx} / ${st.sy}`],["PCA elongation",st.elong],["PCA length (95 %) [px]",st.length],["position (x, y)",`${st.x}, ${st.y}`],["finder (0 threshold, 1 A_GMX, 2 Bayes)",st.finder],["stamp columns, rows",`${st.box[0]}-${st.box[2]-1}, ${st.box[1]}-${st.box[3]-1}`],["clustering chain",d.chain]];
+ const p=[[`energy [keV] (${d.energy})`,st.E],["energy with the linear gain [keV]",st.E_lin],["pixels",st.npix],["width STD_XY [px]",st.sxy],["STD_X / STD_Y [px]",`${st.sx} / ${st.sy}`],["PCA elongation",st.elong],["PCA length (95 %) [px]",st.length],["position (x, y)",`${st.x}, ${st.y}`],["finder (0 threshold, 1 A_GMX, 2 Bayes)",st.finder],["stamp columns, rows",`${st.box[0]}-${st.box[2]-1}, ${st.box[1]}-${st.box[3]-1}`],["clustering chain",d.chain]];
  $("props").innerHTML=p.map(([a,b])=>`<tr><td>${a}</td><td>${b??"-"}</td></tr>`).join("");}
 $("close").onclick=()=>$("big").style.display="none";$("big").onclick=ev=>{if(ev.target.id==="big")$("big").style.display="none"};
 $("img").onchange=refresh;$("ext").onchange=show;$("kind").onchange=show;$("lin").onchange=show;refresh();

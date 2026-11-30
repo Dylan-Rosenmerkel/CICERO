@@ -356,7 +356,9 @@ IMAGE_FIELDS = {
     "gain": ("gain", "ADU/e-"), "gain_err": ("gain error", "ADU/e-"), "gain_vs_module_pct": ("gain vs module median", "%"),
     "gain_vs_nominal_pct": ("gain vs nominal", "%"), "gain_measured": ("gain measured on this CCD", ""),
     "read_noise_e": ("read noise", "e-"), "read_noise_gain": ("read noise converted with the gain", ""), "noise_adu": ("pedestal noise", "ADU"), "overscan_noise_adu": ("overscan noise", "ADU"),
-    "dc_e_per_pix": ("dark charge (fit)", "e-/pix"), "dc01_e_per_pix": ("dark charge (0e-/1e- counts)", "e-/pix"),
+    "dc_e_per_pix": ("dark charge (fit, unmasked)", "e-/pix"),
+    "dc_masked_e_per_pix": ("dark charge (fit, clusters masked)", "e-/pix"),
+    "chi2ndf_masked": ("masked fit chi2/ndf", ""), "masked_pct": ("active pixels masked", "%"), "dc01_e_per_pix": ("dark charge (0e-/1e- counts)", "e-/pix"),
     "dc_rate_e_per_pix_day": ("dark current", "e-/pix/day"), "dc_row_slope_e_per_pix_day": ("dark current from the rows (slope)", "e-/pix/day"),
     "dc_row_intercept_e_per_pix": ("readout charge (row-fit intercept)", "e-/pix"), "chi2ndf": ("dark-current fit chi2/ndf", ""),
     "glow_index": ("glow index", ""), "hot_columns": ("hot columns", ""), "hot_column_list": ("hot column numbers", ""),
@@ -383,7 +385,8 @@ IMAGE_FIELDS = {
 IMAGE_SECTIONS = [
     ("Gain", ["gain", "gain_err", "gain_vs_module_pct", "gain_vs_nominal_pct", "gain_measured"]),
     ("Noise", ["read_noise_e", "read_noise_gain", "noise_adu", "overscan_noise_adu"]),
-    ("Dark current", ["dc_rate_e_per_pix_day", "dc_e_per_pix", "dc01_e_per_pix", "dc_row_slope_e_per_pix_day",
+    ("Dark current", ["dc_rate_e_per_pix_day", "dc_e_per_pix", "dc_masked_e_per_pix", "chi2ndf_masked", "masked_pct",
+                      "dc01_e_per_pix", "dc_row_slope_e_per_pix_day",
                       "dc_row_intercept_e_per_pix", "chi2ndf", "glow_index"]),
     ("Defects", ["hot_columns", "hot_column_list", "usable_columns_pct", "first_column_artefact", "saturated_pixels"]),
     ("Baseline", ["baseline_step_nsigma", "baseline_max_step_adu", "baseline_row_rms_adu", "baseline_drift_adu"]),
@@ -465,6 +468,10 @@ def image_values(rec, ext, crit):
         v["read_noise_gain"] = "measured" if measured else "prior (peaks not resolved)" if not resolved else "prior"
     if resolved:
         v.update(dc_e_per_pix=s["dc_e"], dc01_e_per_pix=s.get("lam01"), chi2ndf=s.get("chi2ndf"))
+        mf = s.get("masked_fit") or {}
+        if "dc_e" in mf:
+            v.update(dc_masked_e_per_pix=mf["dc_e"], chi2ndf_masked=mf.get("chi2ndf"),
+                     masked_pct=100 * mf["masked_frac"] if mf.get("masked_frac") is not None else None)
         t_eff = (v["exposure_s"] or 0) + (v["readout_s"] or 0) / 2
         if t_eff > 0:
             v["dc_rate_e_per_pix_day"] = s["dc_e"] / t_eff * 86400
@@ -571,6 +578,7 @@ def images_overview(camp, records, crit, mods_of, path, back):
                 sections=IMAGE_SECTIONS, cell=["read_noise_e", "gain", "dc_rate_e_per_pix_day"], views=views,
                 review=dict(tool="images"),
                 columns=["gain", "gain_vs_module_pct", "read_noise_e", "noise_adu", "dc_rate_e_per_pix_day",
+                         "dc_e_per_pix", "dc_masked_e_per_pix",
                          "dc_row_intercept_e_per_pix", "chi2ndf", "glow_index", "hot_columns", "baseline_step_nsigma",
                          "crosstalk_max", "crosstalk_from", "saturated_pixels", "clustering_chain", "clusters", "image", "images"],
                 definitions=IMAGE_DEFS, matrices=matrices or None, matrix_title="Crosstalk between the CCDs of a module",
@@ -588,12 +596,12 @@ def images_overview(camp, records, crit, mods_of, path, back):
 # =============================================================================
 # the campaign index: every tool per CCD
 # =============================================================================
-STUDIES = [("hist", "Histograms", "--hist: pixel charge and cluster energy, binning chosen per histogram"),
+STUDIES = [("dc_fits", "DC fits", "every image and CCD: the dark-current fit unmasked and with the clusters masked"),
+           ("hist", "Histograms", "--hist: pixel charge and cluster energy, binning chosen per histogram"),
            ("tracks", "Track gallery", "--tracks: zoom-ins on clusters, widths vs the diffusion limit"),
            ("illumination", "Illumination", "--illumination: LED / hot-wire uniformity, photon-transfer gain"),
            ("correlated_noise", "Correlated noise", "--correlated-noise: between channels and modules"),
            ("skip_variance", "Skip variance", "--skip-variance: NDCMPRE, var_ images, level-1 skips"),
-           ("dc_model", "Dark-current model", "--dc-model: serial register vs active area, rate vs exposure"),
            ("scan", "Scan / stability", "--scan: numbers against header values or time")]
 TOOL_LABELS = {"images": "Images", "packet": "Packets", "dc_series": "Dark current", "defects": "Defect maps",
                "sr": "Serial register"}

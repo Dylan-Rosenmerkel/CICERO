@@ -529,7 +529,7 @@ class Level1(unittest.TestCase):
 
 
 class Studies(unittest.TestCase):
-    """the commissioning studies' calculations (dc_model, illumination, scan, correlated_noise, ccd_metrics)."""
+    """the commissioning studies' calculations (illumination, scan, correlated_noise, ccd_metrics)."""
 
     @classmethod
     def setUpClass(cls):
@@ -537,20 +537,6 @@ class Studies(unittest.TestCase):
             p = os.path.join(SW, d)
             if p not in sys.path:
                 sys.path.insert(0, p)
-
-    def test_dc_model_recovers_the_parts(self):
-        import dc_model as DM
-        a, b, c = 0.002, 0.01, 0.05
-        pts = [dict(npbin=pb, nsbin=sb, lam=a * pb * sb + b * sb + c, lam_err=0.001, used=True, exposure_s=0)
-               for pb, sb in ((100, 1), (100, 2), (100, 5), (100, 10), (1, 1), (10, 1), (20, 1), (30, 1))]
-        f = DM.fit_binning(pts)
-        self.assertTrue(f["model"].startswith("a NPBIN NSBIN"))
-        for k, v in (("a", a), ("b", b), ("c", c)):
-            self.assertAlmostEqual(f[k], v, places=6)
-        ex = DM.fit_exposure([dict(npbin=1, nsbin=1, nrow=16, ncol=6300, ndcm=500, exposure_s=h * 3600,
-                                   lam=0.001 + 2e-4 * h, used=True) for h in (0, 2, 4, 8)])
-        (v,) = ex.values()
-        self.assertAlmostEqual(v["rate_e_per_pix_day"], 2e-4 * 24, places=6)
 
     def test_ptc_gain(self):
         import numpy as np
@@ -587,6 +573,60 @@ class Studies(unittest.TestCase):
         out = CM.deferred(q, 300)
         self.assertAlmostEqual(out["deferred_x"], 0.01, delta=0.002)
         self.assertAlmostEqual(out["deferred_y"], 0.0, delta=0.002)
+
+
+
+class DarkCurrentFits(unittest.TestCase):
+    """native_pipeline.masked_dc_fit: the unmasked fit carries the events' charge, the masked one does not."""
+
+    def test_masked_fit_removes_the_events(self):
+        import numpy as np
+        for d in ("engine", "clustering", "commissioning"):
+            p = os.path.join(SW, d)
+            if p not in sys.path:
+                sys.path.insert(0, p)
+        import native_pipeline as NP
+        rng = np.random.default_rng(9)
+        g, lam, sig = 1.3, 0.05, 0.15
+        q = rng.poisson(lam, (400, 600)).astype(float)
+        ev = np.zeros(q.shape, bool)
+        for r, c in zip(rng.integers(5, 395, 1500), rng.integers(5, 595, 1500)):  # events' faint tails: 3x3 of 1-2 e-
+            blob = rng.integers(1, 3, (3, 3))
+            q[r - 1:r + 2, c - 1:c + 2] += blob
+            ev[r - 1:r + 2, c - 1:c + 2] = True
+        ps = (q + rng.normal(0, sig, q.shape)) * g
+        active = np.ones(q.shape, bool)
+        s = dict(rows_to_mask=[], cols_to_mask=[], x_min=-0.5 * g, x_max=1.5 * g, binning_size=0.01 * g, n_peaks=3,
+                 mu_min=-0.2 * g, mu_max=0.2 * g, sigma_min=0.05 * g, sigma_max=0.5 * g, dc_min=1e-4 * g, dc_max=2.0 * g,
+                 gain_min=0.8 * g, gain_max=1.2 * g)
+        fit = NP.fit_dark_current(ps, active, s, dict(gain=g, sigma=sig * g, lam=lam), gain_fixed=g)
+        rows, cols = np.nonzero(ev)
+        m = NP.masked_dc_fit(ps, ps / g, active, fit, g, (rows, cols), "test")
+        unmasked = fit["lam"][0] / g
+        self.assertGreater(unmasked, lam * 1.3)                    # the events' 1-2 e- pixels inflate it
+        self.assertAlmostEqual(m["dc_e"], lam, delta=0.004)        # masked: back to the true dark current
+        m2 = NP.masked_dc_fit(ps, ps / g, active, fit, g, None, None)   # no clusters: pixels above 3 e- + halo
+        self.assertLess(m2["dc_e"], unmasked)
+
+
+class Phases(unittest.TestCase):
+    """--phase N sets that phase's options, never over options given on the command line."""
+
+    def test_phase_presets(self):
+        import argparse
+        import importlib.machinery
+        import importlib.util
+        loader = importlib.machinery.SourceFileLoader("run_cicero_mod", CMD)
+        spec = importlib.util.spec_from_loader("run_cicero_mod", loader)
+        RC = importlib.util.module_from_spec(spec)
+        loader.exec_module(RC)
+        a = argparse.Namespace(phase=1, packet=False, tracks=None, correlated_noise=False, skip_variance=False, scan="time")
+        line = RC.apply_phase(a, ["x.txt", "--phase", "1", "--scan", "time"])
+        self.assertEqual((a.tracks, a.correlated_noise, a.skip_variance, a.scan), (8, True, True, "time"))
+        self.assertIn("--tracks 8", line)
+        b = argparse.Namespace(phase=2, packet=True, dc_series=False, scan=None)
+        RC.apply_phase(b, ["x.txt", "--phase", "2", "--packet"])
+        self.assertFalse(b.dc_series)                              # not with --packet
 
 
 if __name__ == "__main__":

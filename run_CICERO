@@ -353,6 +353,29 @@ environment: numpy, astropy, scipy, numba, scikit-image, matplotlib, ROOT (the d
 """
 
 
+PHASES = {   # --phase N: (what it is for, {option: value}); a step's own data (LED, full-array defects) needs its flag
+    1: ("basic tests of the modules: --tracks --correlated-noise --skip-variance --scan auto",
+        dict(tracks=8, correlated_noise=True, skip_variance=True, scan="auto")),
+    2: ("dark current: --dc-series --scan time", dict(dc_series=True, scan="time")),
+    3: ("optimisation for the science run: --scan auto --tracks", dict(scan="auto", tracks=8)),
+}
+
+
+def apply_phase(args, argv):
+    """--phase N: set the phase's options that were not given on the command line; returns the line for the log"""
+    if not args.phase:
+        return None
+    given = {a.split("=")[0].lstrip("-").replace("-", "_") for a in argv if a.startswith("--")}
+    if args.packet:
+        return f"--phase {args.phase}: not applied with --packet (the packet reports only)"
+    on = []
+    for k, v in PHASES[args.phase][1].items():
+        if k not in given:
+            setattr(args, k, v)
+            on.append(f"--{k.replace('_', '-')}" + ("" if v is True else f" {v}"))
+    return f"--phase {args.phase} ({PHASES[args.phase][0].split(':')[0]}): " + (", ".join(on) or "nothing new (all given)")
+
+
 def build_parser(full=False):
     ap = argparse.ArgumentParser(
         prog=PROG, usage=f"{PROG} INPUT [options]      (-h: flags, -h -v: full guide)",
@@ -429,7 +452,10 @@ def build_parser(full=False):
     g.add_argument("--temperature", type=float, default=None, metavar="K",
                    help="CCD temperature for the energy per electron epsilon(T) (default $COMM_TEMPERATURE_K or 130 K)")
     g = ap.add_argument_group("MakeComposite and module names")
-    g = ap.add_argument_group("commissioning studies (each writes its own folder and index.html)")
+    g = ap.add_argument_group("commissioning phases and studies (each study writes its own folder and index.html)")
+    g.add_argument("--phase", type=int, choices=(1, 2, 3),
+                   help="switch on the options of a commissioning phase (options given explicitly win): "
+                        + "; ".join(f"{k}: {v[0]}" for k, v in PHASES.items()))
     g.add_argument("--tracks", nargs="?", const=8, type=int, metavar="N",
                    help="track gallery: zoom-ins on up to N clusters per kind (brightest, tracks, x-rays, random) per "
                         "image and CCD, and width vs energy against the diffusion limit -> tracks/ (default N 8)")
@@ -442,9 +468,6 @@ def build_parser(full=False):
     g.add_argument("--skip-variance", action="store_true",
                    help="var_ images (with their avg_ images in the list) and level-1 data: skip variance against "
                         "NDCMPRE -> skip_variance/")
-    g.add_argument("--dc-model", action="store_true",
-                   help="dark current split into active area / serial register / per read from images of several "
-                        "binnings, and the rate from several exposures -> dc_model/")
     g.add_argument("--scan", metavar="KEY[,KEY]|auto|time",
                    help="every CCD's numbers against header values that change between the images (auto: all that "
                         "change; time: drifts over the run) -> scan/")
@@ -596,7 +619,7 @@ def check_request(args):
                 die(f"--hist {h}: expected pixels:LO:HI (electrons) or clusters:LO:HI (keV), with HI > LO")
         if args.packet:
             die("--packet makes the packet reports only; run --hist on the images separately")
-    studies = [f for f in ("tracks", "illumination", "correlated_noise", "skip_variance", "dc_model", "scan")
+    studies = [f for f in ("tracks", "illumination", "correlated_noise", "skip_variance", "scan")
                if getattr(args, f) not in (None, False)]
     if studies and args.packet:
         die(f"--packet makes the packet reports only; run --{studies[0].replace('_', '-')} on the images separately")
@@ -1097,7 +1120,7 @@ def histograms(run, H, final, specs, gc_dirs):
     return H.write_all(os.path.join(run.out, "hist"), items, specs) + notes
 
 
-# ---- commissioning studies (--tracks, --illumination, --correlated-noise, --skip-variance, --dc-model, --scan) ----
+# ---- commissioning studies (--tracks, --illumination, --correlated-noise, --skip-variance, --scan) ----
 def commissioning_studies(run, final, mods_of, files):
     """The studies asked for, on the images processed in this run (final: {path: record}). Each writes its own folder
     with an index.html; returns summary lines. A study that fails is reported and the others go on."""
@@ -1129,9 +1152,6 @@ def commissioning_studies(run, final, mods_of, files):
         var_paths = [f for f in files if os.path.basename(f).startswith(("var_", "std_"))]
         jobs.append(("skip_variance", lambda d: SV.write_all(d, var_paths, {rec["stem"]: rec for rec in final.values()},
                                                             run.out)))
-    if args.dc_model:
-        import dc_model as DM
-        jobs.append(("dc_model", lambda d: DM.write_all(d, images, module_of)))
     if args.scan:
         import scan as SC
         keys = ["auto"] if args.scan == "auto" else ["time"] if args.scan == "time" else args.scan.split(",")
@@ -1148,6 +1168,43 @@ def commissioning_studies(run, final, mods_of, files):
                 fh.write(traceback.format_exc())
             run.failed.append((name, "study", f"{type(e).__name__}: {e}"))
     return lines
+
+
+# ---- DC fits page ---------------------------------------------------------------------------------------------
+def dc_fits_page(out, configs):
+    """dc_fits/index.html: every image and CCD of the campaign with its dark-current fit unmasked (every active pixel)
+    and masked (cluster pixels + halo left out): the numbers, both plots side by side (dc_fits/<stem>_<ext>.png, made
+    when the image was processed) and the PDFs."""
+    import report_page as RP
+    d = os.path.join(out, "dc_fits")
+    os.makedirs(d, exist_ok=True)
+    rows, secs = [], []
+    for r in sorted(configs.values(), key=lambda r: r["stem"]):
+        stem, pngs = r["stem"], []
+        for e, c in sorted(r["summary"]["ccds"].items()):
+            if "dc_e" not in c:
+                continue
+            mf = c.get("masked_fit") or {}
+            err = (c.get("fits") or {}).get("final", {}).get("lam", (None, None))[1]
+            rows.append([stem, e, c["dc_e"],
+                         err / c["gain"] if err is not None else None, c.get("chi2ndf"), mf.get("dc_e"), mf.get("dc_err_e"),
+                         mf.get("chi2ndf"), 100 * mf["masked_frac"] if mf.get("masked_frac") is not None else None,
+                         (c["dc_e"] - mf["dc_e"]) if "dc_e" in mf else None, mf.get("error", "")])
+            p = os.path.join(d, f"{stem}_{e}.png")
+            if os.path.isfile(p):
+                pngs.append(p)
+        links = " · ".join(f"<a href='../{RP.esc(stem)}_FitDarkCurrentProcess_DCfit{t}_{e}.pdf'>{e}{' masked' if t else ''} PDF</a>"
+                           for e in sorted(r["summary"]["ccds"]) for t in ("", "_masked"))
+        secs.append((stem, (RP.images(pngs, d) if pngs else "<div class='muted'>no plots (made with the image)</div>")
+                     + f"<div class='muted'>{links}</div>"))
+    RP.write(os.path.join(d, "index.html"), "Dark-current fits: unmasked and masked",
+             ["Every image and CCD: the fit of the pixel-charge histogram (Gaussian electron peaks with Poisson weights) on "
+              "every active pixel (unmasked), and the same fit with every cluster pixel and a 1-pixel halo left out "
+              "(masked: clusters of >= 3 e-, smaller ones are mostly the dark charge itself; without cluster files the pixels "
+              "above 3 e-), gain held. The difference is the charge of the "
+              "events and their surroundings.", "Numbers also in fit_quality.csv and summary.txt."],
+             [("All fits", RP.table(["image", "ext", "DC unmasked [e-/pix]", "+-", "chi2/ndf", "DC masked [e-/pix]",
+                                      "+-", "chi2/ndf", "masked %", "unmasked - masked", "note"], rows))] + secs)
 
 
 # ---- summary ----------------------------------------------------------------------------------------------------
@@ -1216,14 +1273,18 @@ def summary(run, configs, rows, roots, tool_lines):
     L = [f"{PROG} summary: {os.path.basename(run.out)}  (campaign: {len(camp.data['inputs'])} input file(s), "
          f"{len(configs)} image(s), {len(runs)} run(s); this run {time.time() - run.t0:.0f} s)", "",
          f"overview pages (open {os.path.join(run.out, 'index.html')}):"] + tool_lines + ["",
-         f"{'image':{wid}} {'ext':4} {'chi2/ndf':>8} {'gain [ADU/e-]':>19} {'noise [e-]':>17} {'DC [e-/pix]':>17} {'DC bias':>8}"]
+         f"{'image':{wid}} {'ext':4} {'chi2/ndf':>8} {'gain [ADU/e-]':>19} {'noise [e-]':>17} {'DC [e-/pix]':>17} {'DC bias':>8} "
+         f"{'DC masked [e-/pix]':>20} {'chi2/ndf':>8} {'masked':>7}"]
     for q in rows:
         bias = f"{q['dc_bias']:+8.3f}" if q["dc_bias"] is not None else "       -"
         L.append(f"{q['image']:{wid}} {q['ext']:4} {q['chi2ndf']:8.2f} "
                  f"{q['gain']:8.4f} +- {q['gain_err_s']:.4f}{'*' if q['gain_held'] else ' '} "
-                 f"{q['noise']:7.4f} +- {q['noise_err_s']:.4f} {q['dc']:7.4f} +- {q['dc_err_s']:.4f} {bias}")
+                 f"{q['noise']:7.4f} +- {q['noise_err_s']:.4f} {q['dc']:7.4f} +- {q['dc_err_s']:.4f} {bias} "
+                 + (f"{q['dc_masked']:9.4f} +- {q['dc_masked_err']:.4f} {q['chi2ndf_masked']:8.2f} {q['masked_pct']:6.2f}%"
+                    if q.get("dc_masked") is not None else f"{'-':>20}"))
     L += ["", "errors scaled by sqrt(chi2/ndf); * = gain held at the all-peaks fit; DC bias = fit - dark current from "
-              "the 0e-/1e- pixel counts"]
+              "the 0e-/1e- pixel counts; DC masked = the same fit with every cluster pixel and a 1-pixel halo left out "
+              "(gain held; plots: dc_fits/index.html)"]
     cl = clustering_lines(configs)
     if cl:
         L += ["", "clustering per CCD:"] + cl
@@ -1312,7 +1373,12 @@ def render_all(run, crit, mods_of, fresh, scope, refresh=False):
     for r in configs.values():
         for e, fit in sorted(r["final"].items()):
             q = G.held_quality(fit, r["refs"].get(e), r["held"].get(e))
+            mf = r["summary"]["ccds"].get(e, {}).get("masked_fit") or {}
+            q.update(dc_masked=mf.get("dc_e"), dc_masked_err=mf.get("dc_err_e"), chi2ndf_masked=mf.get("chi2ndf"),
+                     masked_pct=100 * mf["masked_frac"] if mf.get("masked_frac") is not None else None,
+                     masked_note=mf.get("error", ""))
             rows.append(dict(image=r["stem"], ext=e, gain_held=e in r["held"], **q))
+    dc_fits_page(out, configs)
     with open(os.path.join(out, "native_summary.json"), "w") as fh:
         json.dump([c["summary"] for c in cores.values()], fh, indent=1, default=str)
     roots = file_list(run.dirs["root"])
@@ -1426,6 +1492,7 @@ def render_all(run, crit, mods_of, fresh, scope, refresh=False):
 
 def main(argv=None):
     args = parse_args(argv)
+    phase_line = apply_phase(args, sys.argv[1:] if argv is None else list(argv))
     if args.input is None:
         return reviews_only(args)
     run_name, files, out, modules = check_request(args)
@@ -1447,6 +1514,9 @@ def main(argv=None):
     print(f"{PROG} ({NP.VERSION}): {len(files)} input(s) -> {out}   ({args.jobs} images at a time, clusterer "
           f"{args.clusterer}; {'campaign' if args.campaign else 'new folder'}; tools: {', '.join(tools_now)})")
     mods_of = module_resolver(run)
+    if phase_line:
+        print(f"  {phase_line}")
+        run.lines["comm"] += [phase_line, ""]
 
     # ---- inputs: traces / L1 / images; which images need processing
     l0_pages = False
