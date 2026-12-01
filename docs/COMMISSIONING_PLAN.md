@@ -9,7 +9,8 @@ Open `index.html` of the campaign folder: a box per module and extension; click 
 its phase pages (one per phase: the datasets of that phase, compared, with their reports and the Fe-55 composite),
 and an image for the viewer and every number. Images given with `--phase N` land on the module's phase-N page.
 
-Each phase has a preset that switches on its options: `--phase 1`, `--phase 2`, `--phase 3` (options you give
+Every phase preset clusters with A_GMX, writes g(n)-corrected cluster files, runs the Fe-55 composite on them and
+makes the defect maps (median composite images). Each phase has a preset that switches on its options: `--phase 1`, `--phase 2`, `--phase 3` (options you give
 yourself win). Every image always gets its dark-current fit unmasked and with the clusters masked; `dc_fits/index.html` compares
 the extensions (per image, over the array, over time).
 

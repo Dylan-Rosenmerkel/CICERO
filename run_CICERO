@@ -354,11 +354,17 @@ environment: numpy, astropy, scipy, numba, scikit-image, matplotlib, ROOT (the d
 """
 
 
-PHASES = {   # --phase N: (what it is for, {option: value}); a step's own data (LED, full-array defects) needs its flag
-    1: ("basic tests of the modules: --tracks --correlated-noise --skip-variance --scan auto",
-        dict(tracks=8, correlated_noise=True, skip_variance=True, scan="auto")),
-    2: ("dark current: --dc-series --scan time", dict(dc_series=True, scan="time")),
-    3: ("optimisation for the science run: --scan auto --tracks", dict(scan="auto", tracks=8)),
+PHASES = {   # --phase N: (what it is for, {option: value}); a step's own data (LED, full-array defects) needs its flag.
+    # Every phase: A_GMX clusters, g(n)-corrected cluster files, the Fe-55 composite on them, the defect maps (median
+    # composite images of the images of one size, column and pixel defects)
+    1: ("basic tests of the modules: --clusterer agmx --gain-correction --composite --defect-map --tracks --correlated-noise "
+        "--skip-variance --scan auto",
+        dict(clusterer="agmx", gain_correction="pooled", composite=True, defect_map=True, tracks=8, correlated_noise=True,
+             skip_variance=True, scan="auto")),
+    2: ("dark current: --clusterer agmx --gain-correction --composite --defect-map --dc-series --scan time",
+        dict(clusterer="agmx", gain_correction="pooled", composite=True, defect_map=True, dc_series=True, scan="time")),
+    3: ("optimisation for the science run: --clusterer agmx --gain-correction --composite --defect-map --scan auto --tracks",
+        dict(clusterer="agmx", gain_correction="pooled", composite=True, defect_map=True, scan="auto", tracks=8)),
 }
 
 
@@ -371,6 +377,8 @@ def apply_phase(args, argv):
         return f"--phase {args.phase}: not applied with --packet (the packet reports only)"
     on = []
     for k, v in PHASES[args.phase][1].items():
+        if getattr(args, "no_clusters", False) and k in ("composite", "gain_correction", "tracks", "clusterer"):
+            continue                                  # --no-clusters: nothing that needs cluster files
         if k not in given:
             setattr(args, k, v)
             on.append(f"--{k.replace('_', '-')}" + ("" if v is True else f" {v}"))
@@ -1481,6 +1489,7 @@ def main(argv=None):
     run = Run(args=args, run_name=run_name, images=files, out=out, modules=modules)
     prepare_output(run)
     run.camp = CA.Campaign(out)
+    run.camp.save()                               # the ledger at once: a run stopped midway leaves a campaign folder
     run.dataset = None if args.dataset is None else CA.dataset_name(args.dataset)
     crit = CA.load_criteria(out, args.criteria)
     run.t0 = time.time()

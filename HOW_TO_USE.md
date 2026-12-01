@@ -191,11 +191,13 @@ Module names come from `--module-list`, `--module`, a `..._DMa_DMb_DMc_...` data
 
 | option | switches on |
 |---|---|
-| `--phase 1` | basic tests of the modules: `--tracks 8 --correlated-noise --skip-variance --scan auto` |
-| `--phase 2` | dark current: `--dc-series --scan time` |
-| `--phase 3` | optimisation for the science run: `--scan auto --tracks 8` |
+| every phase | `--clusterer agmx --gain-correction --composite --defect-map`: A_GMX clusters, g(n)-corrected cluster files, the Fe-55 composite on them, the defect maps (median composite images) |
+| `--phase 1` | basic tests of the modules: + `--tracks 8 --correlated-noise --skip-variance --scan auto` |
+| `--phase 2` | dark current: + `--dc-series --scan time` |
+| `--phase 3` | optimisation for the science run: + `--scan auto --tracks 8` |
 
-Options given on the command line win over the phase's. Not applied with `--packet`. Steps that need their own data
+Options given on the command line win over the phase's (e.g. `--clusterer auto`). Not applied with `--packet`; with
+`--no-clusters` the cluster steps are left out. Steps that need their own data
 are separate flags: `--illumination` (LED / hot-wire images), `--defect-map` (the full-array images).
 
 ### Dark-current fits (always)

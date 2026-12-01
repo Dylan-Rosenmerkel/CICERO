@@ -721,7 +721,7 @@ def campaign_index(camp, tool_views, path, crit):
                         "their verdict's colour.")] + [
         (f"run {i + 1}: {r['date']}", f"{r['command']} — {r['new']} new input(s), {r['skipped']} already in the campaign")
         for i, r in enumerate(runs[-30:])]
-    data = dict(title=f"Commissioning campaign · {os.path.basename(camp.root)}", sub=sub_line(camp), back=[],
+    data = dict(title=f"All CCDs · {os.path.basename(camp.root)}", sub=sub_line(camp), back=[["← home", "index.html"]],
                 criteria=dict(name=crit.get("name"), version=crit.get("version"), note=crit.get("note"), metrics=metrics),
                 tools=tools, views=[dict(name="all tools", ccds=rows)], fields=fields, sections=sections, cell=cell,
                 columns=[k for _, ks in sections for k in ks if not isinstance(next((r["values"].get(k) for r in rows
