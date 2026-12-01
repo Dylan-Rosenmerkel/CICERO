@@ -40,10 +40,13 @@ module (menu or ◀ ▶, also the keyboard arrows) and, on image pages, to anoth
 | page | shows |
 |---|---|
 | `index.html` (home) | a box per module, a box per extension inside it: best dark-current rate, best noise, gain, verdict |
-| `modules/<module>.html` | each extension's performance and the reasons of its verdict, the phases with data, the module's reports, the reviews (and a form to add one) |
-| `modules/<module>_phase<N>.html` | one commissioning phase: its datasets (labelled by time and image parameters), each with the dark current by extension, numbers, histograms and images; datasets compared; the phase's reports and studies; the Fe-55 composite |
-| `image/<file>.html` | one image: a ds9-like viewer (CCD frames, blink, zoom, scale, pixel values, row / column cuts), every CCD's numbers (fits, CTI, events, serial register), both dark-current fits |
-| `overview.html` | every CCD with every number in one grid (distributions, the full table, the criteria) |
+| `modules/<module>.html` | each extension's performance and the reasons of its verdict, the phases with data, trends over time, the reviews (and a form to add one) |
+| `modules/<module>_phase<N>.html` | one commissioning phase: its datasets (labelled by time and image parameters), each with the dark current by extension, numbers, histograms and images; datasets compared; the phase's composite images, defect maps and plots |
+| `modules/<module>_<topic>.html` | tabs next to the phases, over every image of the module: **Dark current** (masked and unmasked, by image and extension, in three units; every fit), **Clusters & gain** (gain, events, cluster zoom-ins, g(n), Fe-55 composites), **Noise** (noise, baseline, crosstalk, correlated noise), **Defects** (defect maps, hot columns, CTI, serial register), **Images** (the list, with filters) |
+| `image/<file>.html` | one image: a ds9-like viewer (CCD frames, blink, zoom, scale, pixel values, row / column cuts), every CCD's numbers (fits, CTI, events, serial register), both dark-current fits, its cluster zoom-ins |
+| `campaign/*.html` | every CCD of the campaign ("all CCDs"): a grid, what needs attention, distributions, all numbers (sortable, CSV), studies over several modules, the criteria |
+
+The older pages (the previous overview and the tools' / studies' index pages) are still made, in `legacy/`.
 
 **Every command and option:** [HOW_TO_USE.md](HOW_TO_USE.md).
 
@@ -103,8 +106,8 @@ everything the folder holds. Useful flags: `--dataset NAME` (a module measured a
 `--criteria FILE` (new pass / warn / fail limits; re-judges everything without new fits), `--reprocess`,
 `--refresh-all`.
 
-- **Overview pages:** `overview.html` (every tool per CCD) and one per tool, each with a module × CCD grid of verdicts
-  and values, distributions, a sortable table with CSV, and the criteria.
+- **Campaign pages:** `campaign/` (every CCD with every tool's verdict): a module × CCD grid, what needs attention,
+  distributions, a sortable table with CSV, and the criteria.
 - **Verdicts:** come from `criteria.json` (default `commissioning/criteria_default.json`). The default limits are
   placeholders until the group sets them.
 - **Reviews:** a name, a status and a comment, typed on any page, are saved into `DIR/reviews.js`. A small local

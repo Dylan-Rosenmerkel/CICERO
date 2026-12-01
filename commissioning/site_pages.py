@@ -13,9 +13,11 @@
   image/<stem>.html             one image: a ds9-like viewer (CCD frames, blink, zoom, pan, scale, colour map, pixel
                                 values, row / column cuts), every CCD's numbers (fits, CTI, events, serial register),
                                 both dark-current fits, its histograms
+  modules/<module>_<topic>.html one topic of one module over all its images (tabs next to the phases): dc (dark
+                                current), clusters (clusters and gain, the zoom-ins), noise, defects, images (the list)
+  campaign/*.html               every CCD of the campaign (site_campaign.py); the older pages are in legacy/
 Every page: a bar with home, where you are, the module (menu and arrows: the same page of the next module) and, on
-image pages, the images of the module (menu and arrows); the keyboard arrows do the same. The older overview with
-every number is overview.html.
+image pages, the images of the module (menu and arrows); the keyboard arrows do the same.
 """
 import datetime
 import glob
@@ -34,6 +36,8 @@ PHASE_STUDIES = {1: ("tracks", "hist", "correlated_noise", "skip_variance", "ill
 STUDY_LABELS = {"tracks": "Track gallery", "hist": "Histograms", "correlated_noise": "Correlated noise",
                 "skip_variance": "Skip variance (NDCMPRE)", "illumination": "Illumination (LED / hot wire)",
                 "scan": "Scan / stability", "dc_fits": "Dark current by extension (all images)"}
+TOPICS = [("dc", "Dark current"), ("clusters", "Clusters & gain"), ("noise", "Noise"), ("defects", "Defects"),
+          ("images", "Images")]
 GAP_H = 12.0          # a dataset: consecutive images of one setting with no gap longer than this [h]
 EXTS = ("EXT1", "EXT2", "EXT3", "EXT4")
 
@@ -125,7 +129,8 @@ def image_entry(rec, mods_of, camp):
     label_t = t0.strftime("%d %b %Y %H:%M") if t0 else "time unknown"
     return dict(stem=rec["stem"], acm=acm, module=mods_of(acm), time=str(m.get("DATEINI") or ""), t=t0, t_end=t1,
                 label=f"{label_t} · {settings_text(p)}", params=p, phase=rec.get("phase") or "other", dataset_name=ds,
-                exts=exts, viewer=rec.get("viewer") or {}, has_tracks=bool(rec.get("tracks")))
+                exts=exts, viewer=rec.get("viewer") or {}, has_tracks=bool(rec.get("tracks")),
+                tracks=rec.get("tracks") or {}, crosstalk=rec.get("crosstalk"))
 
 
 def settings_text(p):
@@ -174,8 +179,9 @@ def mean_exts(images):
 
 
 # ---- writing -----------------------------------------------------------------------------------------------------
-def build(out, cores, ccd_rows, mods_of, camp, reviews):
-    """write index.html, modules/, image/ from the campaign records; returns one summary line"""
+def build(out, cores, ccd_rows, mods_of, camp, reviews, cdata=None):
+    """write index.html, modules/, image/, campaign/ from the campaign records (cdata: campaign_index's page data) and
+    move the older pages to legacy/; returns one summary line"""
     imgs = [x for x in (image_entry(c, mods_of, camp) for c in cores) if x]
     by_mod = {}
     for im in imgs:
@@ -199,12 +205,19 @@ def build(out, cores, ccd_rows, mods_of, camp, reviews):
         for p, dss in per_phase.items():
             write_phase(out, m, p, dss, rows_of.get(m, {}), nav, studies, camp)
         ds_of = {im["stem"]: (p, d) for p, dss in per_phase.items() for d in dss for im in d["images"]}
+        for im in ims:
+            write_tracks_data(out, im)
         for i, im in enumerate(ims):
             write_image(out, m, im, ims, i, ds_of.get(im["stem"]), nav, camp)
             n_img += 1
+        write_topics(out, m, ims, ds_of, rows_of.get(m, {}), nav, camp)
+    import site_campaign as SC
+    legacy = SC.move_legacy(out)
+    SC.write(out, ccd_rows, cdata or {}, mods, camp, legacy)
     write_home(out, mods, by_mod, rows_of, studies, camp)
-    return (f"Home      index.html             {len(mods)} module page(s), {sum(len(v) for v in phases_of.values())} phase "
-            f"page(s), {n_img} image page(s)  (detailed grid: overview.html)")
+    return (f"Home      index.html             {len(mods)} module page(s) ({len(TOPICS)} topic tabs each), "
+            f"{sum(len(v) for v in phases_of.values())} phase page(s), {n_img} image page(s), campaign/ ({len(SC.CTABS)} "
+            f"tabs); older pages in legacy/")
 
 
 # ---- page frame: head, top bar, tabs -------------------------------------------------------------------------------
@@ -220,7 +233,7 @@ a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
 .sw{display:inline-flex;align-items:center;gap:4px}.sw select{font:inherit;max-width:420px}.arr{display:inline-block;border:1px solid var(--line);border-radius:6px;padding:0 8px;color:var(--fg);background:var(--bg)}
 .arr.off{opacity:.35;pointer-events:none}.right{margin-left:auto;display:flex;gap:12px;font-size:13px}
 .tabs{display:flex;gap:4px;flex-wrap:wrap;padding:8px 16px 0;max-width:1280px;margin:auto}.tabs a{border:1px solid var(--line);border-bottom:none;border-radius:8px 8px 0 0;padding:5px 12px;color:var(--fg);background:var(--bg)}
-.tabs a.on{background:var(--accent);color:#fff;border-color:var(--accent)}.tabs a.off{opacity:.4;pointer-events:none}.tabs .n{font-size:11px;opacity:.8;margin-left:4px}
+.tabs a.on{background:var(--accent);color:#fff;border-color:var(--accent)}.tabs .tsep{width:14px}.tabs a.off{opacity:.4;pointer-events:none}.tabs .n{font-size:11px;opacity:.8;margin-left:4px}
 main{max-width:1280px;margin:auto;padding:12px 16px 48px}h1{font-size:21px;margin:6px 0 2px}h2{font-size:16px;margin:24px 0 8px}h3{font-size:14px;margin:12px 0 6px}
 .muted{color:var(--muted)}.small{font-size:12px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:10px 0}
@@ -255,7 +268,7 @@ function nice(mx){if(!(mx>0))return {top:1,ticks:[0,0.5,1]};const raw=mx/4,p=Mat
 function dots(groups,title,ylab,medv){const n0=groups.reduce((a,g)=>a+g.pts.length+1,0),W=Math.max(620,44*n0+90),H=320,L=66,R=12,T=30,B=groups.some(g=>g.sub)?66:50;
  const vals=groups.flatMap(g=>g.pts.flatMap(p=>[p.y!=null?p.y+(p.e||0):null,p.y2!=null?p.y2+(p.e2||0):null])).filter(v=>v!=null&&isFinite(v));
  const nk=nice(Math.max(...vals,medv||0,1e-9)*1.12),Y=v=>H-B-(v/nk.top)*(H-T-B),step=(W-L-R)/(n0||1);
- let s=`<svg class="ch" viewBox="0 0 ${W} ${H}" style="max-width:${W}px" role="img" aria-label="${esc(title)}"><text x="${L}" y="18" font-size="13" font-weight="600" fill="var(--fg)">${esc(title)}</text>`;
+ let s=`<div class="tw"><svg class="ch" viewBox="0 0 ${W} ${H}" style="${W>1000?`width:${W}px;max-width:none`:`max-width:${W}px`}" role="img" aria-label="${esc(title)}"><text x="${L}" y="18" font-size="13" font-weight="600" fill="var(--fg)">${esc(title)}</text>`;
  for(const v of nk.ticks)s+=`<line x1="${L}" x2="${W-R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--grid)"/><text x="${L-6}" y="${Y(v)+4}" font-size="11" text-anchor="end" fill="var(--muted)">${v}</text>`;
  s+=`<text transform="translate(13 ${(T+H-B)/2}) rotate(-90)" font-size="11" text-anchor="middle" fill="var(--muted)">${esc(ylab)}</text>`;
  if(medv!=null)s+=`<line x1="${L}" x2="${W-R}" y1="${Y(medv)}" y2="${Y(medv)}" stroke="var(--muted)" stroke-dasharray="5 4"/><text x="${W-R}" y="18" font-size="11" text-anchor="end" fill="var(--muted)">- - median ${f(medv)}</text>`;
@@ -266,7 +279,7 @@ function dots(groups,title,ylab,medv){const n0=groups.reduce((a,g)=>a+g.pts.leng
   s+=`<text x="${x}" y="${H-B+15}" font-size="11" text-anchor="middle" fill="var(--fg)">${esc(p.short)}</text>`;x+=step;}
   if(g.name)s+=`<text x="${(x0+x-step)/2}" y="${H-B+32}" font-size="11" text-anchor="middle" fill="var(--fg)">${esc(g.name)}</text>`;
   if(g.sub)s+=`<text x="${(x0+x-step)/2}" y="${H-B+46}" font-size="10" text-anchor="middle" fill="var(--muted)">${esc(g.sub)}</text>`;x+=step;}
- return s+`<text x="${L}" y="${H-5}" font-size="10" fill="var(--muted)">filled: clusters masked · open: unmasked · n/r: peaks not resolved (no dark current)</text></svg>`;}
+ return s+`<text x="${L}" y="${H-5}" font-size="10" fill="var(--muted)">filled: clusters masked · open: unmasked · n/r: peaks not resolved (no dark current)</text></svg></div>`;}
 // histograms overlaid: series [{name,c,h(dc_hist)}], tag masked|unmasked
 function hists(series,tag,title,logy=true){const W=640,H=320,L=58,R=118,T=30,B=42;const S=series.filter(q=>q.h&&q.h["counts_"+tag]);
  if(!S.length)return `<div class="muted small">no histograms</div>`;let ymax=0,ymin=1,xmax=0;
@@ -325,7 +338,8 @@ def page(path, title, body, root, nav_html, tabs_html="", scripts="", reviews=Fa
 
 
 def topbar(root, crumbs, mod=None, nav=None, kind=None, phase=None, image_nav=None):
-    """crumbs: [(label, href or None)]; kind: 'module' | 'phase' (the module menu keeps the page kind)"""
+    """crumbs: [(label, href or None)]; kind: 'module' | 'phase' | 'topic' (the module menu keeps the page kind; phase:
+    the phase, or the topic key)"""
     h = [f"<nav class='top'><a class='home' href='{root}index.html'>⌂ CICERO</a><span class='crumb'>"
          + " › ".join(f"<a href='{esc(u)}'>{esc(l)}</a>" if u else f"<b>{esc(l)}</b>" for l, u in crumbs) + "</span>"]
     if mod is not None and nav:
@@ -335,6 +349,8 @@ def topbar(root, crumbs, mod=None, nav=None, kind=None, phase=None, image_nav=No
         def target(m):
             if kind == "phase" and phase in nav["phases"].get(m, []):
                 return f"{root}modules/{safe(m)}_phase{phase}.html"
+            if kind == "topic":
+                return f"{root}modules/{safe(m)}_{phase}.html"
             return f"{root}modules/{safe(m)}.html"
         prev_, next_ = (mods[i - 1] if i > 0 else None), (mods[i + 1] if i + 1 < len(mods) else None)
         h.append("<span class='sw'>module "
@@ -345,8 +361,8 @@ def topbar(root, crumbs, mod=None, nav=None, kind=None, phase=None, image_nav=No
                  + "</span>")
     if image_nav:
         h.append(image_nav)
-    h.append(f"<span class='right'><a href='{root}overview.html'>all CCDs</a><a href='{root}dc_fits/index.html'>dark current</a>"
-             f"<a href='{root}summary.txt'>summary.txt</a></span></nav>")
+    h.append(f"<span class='right'><a href='{root}campaign/index.html'>all CCDs</a><a href='{root}campaign/attention.html'>needs "
+             f"attention</a><a href='{root}summary.txt'>summary.txt</a></span></nav>")
     return "".join(h)
 
 
@@ -354,8 +370,11 @@ def tabs(root, mod, nav, current, counts):
     items = [("summary", "Summary", f"{root}modules/{safe(mod)}.html")] + [
         (p, PHASES[p].split(" · ")[0], f"{root}modules/{safe(mod)}_phase{p}.html") for p in (1, 2, 3, "other")
         if p != "other" or "other" in nav["phases"].get(mod, [])]
+    items += [(k, l, f"{root}modules/{safe(mod)}_{k}.html") for k, l in TOPICS]
+    topic = {k for k, _ in TOPICS}
     return "<div class='tabs'>" + "".join(
-        f"<a class='{'on' if k == current else ('off' if k != 'summary' and k not in nav['phases'].get(mod, []) else '')}' "
+        ("<span class='tsep'></span>" if k == TOPICS[0][0] else "")
+        + f"<a class='{'on' if k == current else ('off' if k != 'summary' and k not in topic and k not in nav['phases'].get(mod, []) else '')}' "
         f"href='{u}'>{esc(l)}{f'<span class=n>{counts.get(k)}</span>' if counts.get(k) else ''}</a>" for k, l, u in items) + "</div>"
 
 
@@ -460,7 +479,6 @@ def write_home(out, mods, by_mod, rows_of, studies, camp):
         cards.append(f"<div class='mod card v-{mv}'><a class='mh' href='modules/{safe(m)}.html'><b>{esc(m)}</b>"
                      f"<span class='muted small'>{len(ims)} image{'s' if len(ims) != 1 else ''}{' · ' + t0 + ' – ' + t1 if t0 else ''}</span></a>"
                      f"<div class='exts'>{''.join(boxes) or '<span class=muted>no data</span>'}</div></div>")
-    other = " · ".join(f"<a href='{k}/index.html'>{esc(STUDY_LABELS[k])}</a>" for k, ok in studies.items() if ok)
     body = (f"<h1>{esc(os.path.basename(os.path.abspath(out)))}</h1><div class='muted'>{len(mods)} module(s) · "
             f"{sum(len(v) for v in by_mod.values())} image(s) · updated {datetime.datetime.now():%d %b %Y %H:%M} · "
             f"<span class='chip c-pass'>{nv['pass']} pass</span> <span class='chip c-warn'>{nv['warn']} warn</span> "
@@ -469,7 +487,9 @@ def write_home(out, mods, by_mod, rows_of, studies, camp):
             f"unbinned pixel per day: comparable between exposures and binnings), its best noise and latest gain, in its "
             f"verdict's colour. Click a module or an extension.</p>"
             f"<div class='mods'>{''.join(cards)}</div>"
-            + f"<p class='small muted'>Also: {other + ' · ' if other else ''}<a href='overview.html'>every CCD with every number</a></p>")
+            + "<div class='btns'><a class='btn' href='campaign/index.html'>all CCDs →</a><a class='btn' href='campaign/attention.html'>"
+            "needs attention →</a><a class='btn' href='campaign/distributions.html'>distributions →</a><a class='btn' "
+            "href='campaign/numbers.html'>every number →</a><a class='btn' href='campaign/studies.html'>studies over several modules →</a></div>")
     extra_css = (".mods{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(520px,1fr))}"
                  ".mod{padding:10px 12px}.mh{display:flex;justify-content:space-between;align-items:baseline;color:var(--fg);font-size:16px;margin-bottom:6px}"
                  ".exts{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}.ext{display:block;background:var(--bg);border:1px solid var(--line);border-radius:8px;"
@@ -537,8 +557,8 @@ def write_module(out, m, ims, per_phase, rows, nav, studies, camp, reviews):
                   + "".join(f"<li>{esc(d['label'])}</li>" for d in dss[:4]) + (f"<li>… {len(dss) - 4} more</li>" if len(dss) > 4 else "")
                   + "</ul></a>")
     rep = tool_reports(rows)
-    rep_html = "".join(f"<details><summary>{esc(lab)}</summary><div class='small'><a href='{root}{esc(L['overview'])}'>overview of every module</a>"
-                       + "".join(f" · <a href='{root}{esc(h)}'>{esc(n)}</a>" for n, h in L["reports"]) + "</div></details>"
+    rep_html = "".join(f"<details><summary>{esc(lab)}</summary><div class='small'>"
+                       + " · ".join(f"<a href='{root}{esc(h)}'>{esc(n)}</a>" for n, h in L["reports"]) + "</div></details>"
                        for (lab, _), L in sorted(rep.items()))
     acm = next((im["acm"] for im in ims), "")
     body = (f"<style>.pc{{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(420px,1fr))}}.pc table{{width:100%}}"
@@ -588,6 +608,29 @@ def composites(out, m):
     return res
 
 
+def composite_html(out, m, root, comp):
+    h = ""
+    for lab, pngs, erows in comp:
+        t = ("<div class='tw'><table>" + "".join("<tr>" + "".join((f"<th>{esc(c)}</th>" if i == 0 else f"<td>{esc(c)}</td>") for c in r) + "</tr>"
+                                                 for i, r in enumerate(erows)) + "</table></div>") if erows else ""
+        name = lab.split(os.sep)[-1].replace(f"_{m}_list", "").replace("_", " ")
+        h += (f"<details open><summary>{esc(name)}: K-alpha / K-beta fits front and back, CTI, composite images "
+              f"({len(pngs)} plots)</summary>{t}"
+              + thumbs(pngs, out, root, lambda x: x.split(os.sep)[-2].replace("compare", "all") + " · "
+                       + os.path.splitext(os.path.basename(x))[0].replace("_", " ")) + "</details>")
+    return h
+
+
+def defects_html(out, root, groups):
+    h = ""
+    for lab, pngs, href in groups:
+        size = lab.split("_", 2)[-1] if lab.count("_") >= 2 else lab
+        h += (f"<details open><summary>{esc(size.replace('_', ' · '))} ({len(pngs)} plots)</summary>"
+              + (f"<div class='btns'><a class='btn' href='{root}{esc(href)}'>interactive defect map (zoom, defects list) →</a></div>" if href else "")
+              + thumbs(pngs, out, root) + "</details>")
+    return h
+
+
 def write_phase(out, m, p, dss, rows, nav, studies, camp=None):
     root = "../"
     counts = {}
@@ -607,41 +650,25 @@ def write_phase(out, m, p, dss, rows, nav, studies, camp=None):
                          params=d["images"][0]["params"], latest=latest_im["stem"]))
     rel_tools = PHASE_TOOLS.get(p)
     rep = {k: v for k, v in tool_reports(rows).items() if rel_tools is None or k[1] in rel_tools}
-    rep_html = "".join(f"<details><summary>{esc(lab)}</summary><div class='small'><a href='{root}{esc(L['overview'])}'>overview of every module</a>"
-                       + "".join(f" · <a href='{root}{esc(h)}'>{esc(n)}</a>" for n, h in L["reports"]) + "</div></details>"
+    rep_html = "".join(f"<details><summary>{esc(lab)}</summary><div class='small'>"
+                       + " · ".join(f"<a href='{root}{esc(h)}'>{esc(n)}</a>" for n, h in L["reports"]) + "</div></details>"
                        for (lab, _), L in sorted(rep.items()))
-    rel_st = PHASE_STUDIES.get(p)
-    st_html = " · ".join(f"<a href='{root}{k}/index.html'>{esc(STUDY_LABELS[k])}</a>" for k, ok in studies.items()
-                         if ok and k != "dc_fits" and (rel_st is None or k in rel_st))
+    st_html = "".join(f"<a class='btn' href='{safe(m)}_{k}.html'>{esc(l)}: every image of {esc(m)} →</a>" for k, l in TOPICS)
     stems = [im["stem"] for d in dss for im in d["images"]]
     sizes = {f"{im['params']['nrow']}x{im['params']['ncol']}_{im['params']['npbin']}x{im['params']['nsbin']}"
              for d in dss for im in d["images"]}
     types = {mm.group(1) for s_ in stems for mm in [re.search(r"(Image_\d+)", s_)] if mm}
     comp = [c for c in composites(out, m)
             if p == "other" or any(os.path.basename(c[0]).startswith(t + "_") for t in types)]
-    comp_html = ""
-    for lab, pngs, erows in comp:
-        t = ("<div class='tw'><table>" + "".join("<tr>" + "".join((f"<th>{esc(c)}</th>" if i == 0 else f"<td>{esc(c)}</td>") for c in r) + "</tr>"
-                                                 for i, r in enumerate(erows)) + "</table></div>") if erows else ""
-        name = lab.split(os.sep)[-1].replace(f"_{m}_list", "").replace("_", " ")
-        comp_html += (f"<details open><summary>{esc(name)}: K-alpha / K-beta fits front and back, CTI, composite images "
-                      f"({len(pngs)} plots)</summary>{t}"
-                      + thumbs(pngs, out, root, lambda x: x.split(os.sep)[-2].replace("compare", "all") + " · "
-                               + os.path.splitext(os.path.basename(x))[0].replace("_", " ")) + "</details>")
+    comp_html = composite_html(out, m, root, comp)
     if not comp_html:
         comp_html = ("<div class='muted small'>Not made for this module yet. The group's Fe-55 / Am-241 composite (K-alpha / K-beta "
                      "fits front and back per CCD, CTI, composite cluster images) runs on the images of a run whose names "
                      "contain Image_&lt;N&gt;:</div><div class='cmd'><code id='cc'>run_CICERO images.txt --composite --module-list modules.csv"
                      + (f" --phase {p}" if p != "other" else "") + " --campaign .</code><button onclick=\"navigator.clipboard&&"
                      "navigator.clipboard.writeText(document.getElementById('cc').textContent)\">copy</button></div>")
-    dm_html = ""
-    for lab, pngs, href in defect_maps(out, m):
-        if p != "other" and not any(lab.endswith("_" + z) for z in sizes):      # the groups of this phase's images
-            continue
-        size = lab.split("_", 2)[-1] if lab.count("_") >= 2 else lab
-        dm_html += (f"<details open><summary>{esc(size.replace('_', ' · '))} ({len(pngs)} plots)</summary>"
-                    + (f"<div class='btns'><a class='btn' href='{root}{esc(href)}'>interactive defect map (zoom, defects list) →</a></div>" if href else "")
-                    + thumbs(pngs, out, root) + "</details>")
+    dm_html = defects_html(out, root, [g for g in defect_maps(out, m)            # the groups of this phase's images
+                                       if p == "other" or any(g[0].endswith("_" + z) for z in sizes)])
     if not dm_html:
         dm_html = ("<div class='muted small'>None for this module yet: the median composite of every group of images of one "
                    "size, with hot / cold columns and pixels (the group's Image_4 method; best with >= 6 full-array images). "
@@ -657,7 +684,7 @@ def write_phase(out, m, p, dss, rows, nav, studies, camp=None):
             f"<h2>Fe-55 / Am-241 composite (MakeComposite, on the g(n)-corrected clusters when there are)</h2>{comp_html}"
             + (f"<h2>Plots of this phase</h2>{plots_html}" if plots_html else "")
             + (f"<h2>Reports for this phase</h2>{rep_html}" if rep_html else "")
-            + (f"<h2>Studies</h2><div class='small'>{st_html}</div>" if st_html else "")
+            + f"<h2>More on this module</h2><div class='btns'>{st_html}</div>"
             + review_block(f"Reviews and notes: {PHASES[p].split(' · ')[0]}"))
     script = r"""const DS=__DATA__,EX=["EXT1","EXT2","EXT3","EXT4"];let tag="masked";
 function unit(d,v){const u=document.getElementById("unit")?.value||"bin";if(v==null)return null;if(u==="bin")return v;const px=v/((d.params.npbin||1)*(d.params.nsbin||1));if(u==="pix")return px;
@@ -713,8 +740,8 @@ def write_image(out, m, im, ims, i, ds, nav, camp=None):
         extras += f"<h2>Histograms (--hist)</h2>{thumbs(hist_pngs, out, root)}"
     widths = sorted(glob.glob(os.path.join(out, "tracks", f"widths_{im['stem']}_*.png")))
     if im["has_tracks"] or widths:
-        extras += (f"<h2>Clusters</h2><div class='btns'><a class='btn' href='{root}tracks/index.html#{esc(im['stem'])}'>"
-                   f"Track zoom-ins of this image →</a></div>{thumbs(widths, out, root)}")
+        extras += (f"<h2>Clusters</h2>" + (TRK_HTML if im["has_tracks"] else "")
+                   + (f"<h3>Width against energy</h3>{thumbs(widths, out, root)}" if widths else ""))
     import base64
     viewer = {}
     for e, v in (im["viewer"] or {}).items():               # the picture inside the page: browsers do not let a
@@ -743,7 +770,8 @@ const R=[["dark current, clusters masked [e-/pix]",x=>x.resolved?f(x.dc_m,4)+" �
 document.getElementById("nums").innerHTML=`<table><tr><th></th>${EX.map(e=>`<th><span class="dot" style="background:${col(e)}"></span>${e}</th>`).join("")}</tr>${R.map(([l,g])=>`<tr><td>${l}</td>${EX.map(e=>`<td>${IM.exts[e].skipped?`<span class=muted>${esc(IM.exts[e].skipped)}</span>`:g(IM.exts[e])}</td>`).join("")}</tr>`).join("")}</table>`;
 const HS=EX.filter(e=>IM.exts[e].hist).map(e=>({name:e,c:col(e),h:IM.exts[e].hist}));
 document.getElementById("hm").innerHTML=hists(HS,"masked","Clusters masked");document.getElementById("hu").innerHTML=hists(HS,"unmasked","Unmasked (every active pixel)");
-viewerInit();""").replace("__DATA__", json.dumps(data, default=str)) + (
+viewerInit();""").replace("__DATA__", json.dumps(data, default=str)) + TRK_JS + (
+        "trkInit(" + json.dumps([[im["stem"], im["label"]]]) + ",'data/');" if im["has_tracks"] else "") + (
         review_script(camp, m, "image", f"image {im['stem']}", "whole image", im["stem"]) if camp is not None else "")
     page(os.path.join(out, "image", f"{im['stem']}.html"), f"{im['label']} · {m} · CICERO", body, root,
          topbar(root, crumbs, m, nav, "module", image_nav=inav), tabs(root, m, nav, p, {}), script, reviews=camp is not None)
@@ -802,4 +830,223 @@ function viewerInit(){const V=IM.viewer,ex=Object.keys(V);if(!ex.length){documen
   s+=`<line x1="${X(mark)}" x2="${X(mark)}" y1="${T}" y2="${H-B}" stroke="var(--muted)" stroke-dasharray="3 3"/><text x="${L-4}" y="${Y(mx)+4}" font-size="10" text-anchor="end" fill="var(--muted)">${f(mx)}</text><text x="${L-4}" y="${Y(mn)+4}" font-size="10" text-anchor="end" fill="var(--muted)">${f(mn)}</text>`;
   return s+`<text x="${(L+W)/2}" y="${H-6}" font-size="10" text-anchor="middle" fill="var(--muted)">${xl}${bin>1?" (bins of "+bin+")":""} · e-</text></svg>`;}
  render();}
+"""
+
+
+# ---- the cluster zoom-ins (from --tracks), shown on the image pages and the Clusters tab ----------------------------
+def write_tracks_data(out, im):
+    """image/data/<stem>_tracks.js: the zoom-ins of one image (a script, so pages opened from disk can load it)"""
+    if not im["tracks"]:
+        return
+    d = [dict(ext=e, chain=p.get("chain"), energy=p.get("energy", "linear gain"), stamps=p.get("stamps") or [])
+         for e, p in sorted(im["tracks"].items()) if isinstance(p, dict)]
+    os.makedirs(os.path.join(out, "image", "data"), exist_ok=True)
+    with open(os.path.join(out, "image", "data", f"{im['stem']}_tracks.js"), "w") as fh:
+        fh.write("(window.TRK=window.TRK||{})[" + json.dumps(im["stem"]) + "]=" + json.dumps(d, default=str) + ";")
+
+
+TRK_HTML = r"""<div class="card" id="tk"><div class="btns"><select id="tkimg" style="max-width:520px"></select><select id="tkext"></select>
+<select id="tkkind"><option>all kinds</option><option>brightest</option><option>tracks</option><option>x-rays</option><option>random</option></select>
+<label class="small"><input type="checkbox" id="tklin"> linear scale</label></div><div id="tkthumbs"></div>
+<div class="muted small">Zoom-ins on clusters (charge in electrons, asinh colours; with --gain-correction the energies are g(n)-corrected).
+Click one for a large view: hover for pixel values, the wheel zooms.</div></div>
+<div id="tkbig"><div id="tkin"><div class="lbbar"><span id="tkt"></span><button id="tkx">close ✕</button></div><canvas id="tkc"></canvas><div id="tkpv" class="small muted">&nbsp;</div><table id="tkp"></table></div></div>
+<style>#tkthumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px;margin:6px 0}.tkth{border:1px solid var(--line);border-radius:6px;padding:4px;cursor:pointer;font-size:11px;background:var(--bg)}
+.tkth:hover{border-color:var(--accent)}.tkth canvas{width:100%;height:130px;object-fit:contain;image-rendering:pixelated;background:#000;display:block}#tkbig{display:none;position:fixed;inset:0;z-index:20;background:rgba(0,0,0,.7)}
+#tkin{background:var(--panel);margin:3vh auto;max-width:900px;max-height:94vh;overflow:auto;padding:12px;border-radius:10px}#tkc{width:100%;image-rendering:pixelated;background:#000;cursor:crosshair}
+#tkp td{text-align:left}</style>"""
+
+TRK_JS = r"""
+function trkInit(stems,prefix){const $=id=>document.getElementById(id);window.TRK=window.TRK||{};let D=[],cur=null,zoom=2;
+ if(!stems.length){$("tk").innerHTML="<span class=muted>No zoom-ins: run with --tracks (on in --phase 1 and 3).</span>";return;}
+ const is=$("tkimg");is.innerHTML=stems.map(([s,l])=>`<option value="${esc(s)}">${esc(l)}</option>`).join("");if(stems.length<2)is.style.display="none";
+ function f16(b64){const s=atob(b64),u=new Uint8Array(s.length);for(let i=0;i<s.length;i++)u[i]=s.charCodeAt(i);const v=new Uint16Array(u.buffer),o=new Float32Array(v.length);
+  for(let i=0;i<v.length;i++){const h=v[i],sg=h&0x8000?-1:1,e=(h>>10)&31,m=h&1023;o[i]=e===0?sg*m*Math.pow(2,-24):e===31?(m?NaN:sg*Infinity):sg*(1+m/1024)*Math.pow(2,e-15);}return o;}
+ function cm(t){t=Math.max(0,Math.min(1,t));return [255*Math.min(1,Math.max(0,1.5*t-0.2)),255*Math.min(1,Math.max(0,1.6*t-0.55)),255*Math.min(1,Math.max(0,0.5+1.2*t-1.6*t*t))];}
+ function paint(cv,st,sc){const v=st._v||(st._v=f16(st.data));let mx=0;for(const x of v)if(x>mx)mx=x;const lin=$("tklin").checked,T=x=>lin?x/(mx||1):Math.asinh(Math.max(x,0))/Math.asinh(mx||1);
+  cv.width=st.w*sc;cv.height=st.h*sc;const c=cv.getContext("2d"),im=c.createImageData(st.w,st.h);for(let i=0;i<v.length;i++){const [r,g,b]=cm(T(v[i]));im.data.set([r,g,b,255],4*i);}
+  const t=document.createElement("canvas");t.width=st.w;t.height=st.h;t.getContext("2d").putImageData(im,0,0);c.imageSmoothingEnabled=false;c.drawImage(t,0,0,cv.width,cv.height);return v;}
+ function load(stem){const go=()=>{D=TRK[stem]||[];const e=$("tkext"),v=e.value;e.innerHTML=D.map(d=>`<option>${d.ext}</option>`).join("");if(D.some(d=>d.ext===v))e.value=v;show();};
+  if(TRK[stem])return go();const sc=document.createElement("script");sc.src=prefix+encodeURIComponent(stem)+"_tracks.js";sc.onload=go;sc.onerror=()=>{$("tkthumbs").innerHTML="<span class=muted>zoom-ins not found</span>";};document.head.appendChild(sc);}
+ function show(){cur=D.find(d=>d.ext===$("tkext").value);const T=$("tkthumbs");T.innerHTML="";if(!cur)return;const k=$("tkkind").value;
+  for(const st of cur.stamps.filter(s=>k==="all kinds"||s.kind===k)){const div=document.createElement("div");div.className="tkth";const cv=document.createElement("canvas");div.appendChild(cv);
+   div.insertAdjacentHTML("beforeend",`<div>${esc(st.kind)}: ${f(st.E)} keV, ${st.npix} px${st.scale>1?`, ×1/${st.scale}`:""}</div>`);paint(cv,st,1);div.onclick=()=>big(st);T.appendChild(div);}
+  if(!T.children.length)T.innerHTML="<span class=muted small>none of this kind</span>";}
+ function big(st){$("tkbig").style.display="block";$("tkt").textContent=`${is.value} ${cur.ext}: ${st.kind}, cluster ${st.i}`;zoom=Math.max(2,Math.floor(560/Math.max(st.w,st.h)));
+  const r=()=>{const v=paint($("tkc"),st,zoom);$("tkc").onmousemove=ev=>{const b=$("tkc").getBoundingClientRect(),x=Math.floor((ev.clientX-b.left)/b.width*st.w),y=Math.floor((ev.clientY-b.top)/b.height*st.h);
+   if(x>=0&&y>=0&&x<st.w&&y<st.h)$("tkpv").textContent=`column ${st.box[0]+x*st.scale}, row ${st.box[1]+y*st.scale}: ${v[y*st.w+x].toFixed(2)} e-${st.scale>1?" (mean of "+st.scale+"×"+st.scale+")":""}`;};};
+  r();$("tkc").onwheel=ev=>{ev.preventDefault();zoom=Math.max(1,Math.min(40,zoom+(ev.deltaY<0?1:-1)));r();};
+  const p=[[`energy [keV] (${cur.energy})`,f(st.E,4)],["energy with the linear gain [keV]",f(st.E_lin,4)],["pixels",st.npix],["width STD_XY [px]",f(st.sxy)],["STD_X / STD_Y [px]",`${f(st.sx)} / ${f(st.sy)}`],["PCA elongation",f(st.elong)],["PCA length (95 %) [px]",f(st.length)],["position (x, y)",`${st.x}, ${st.y}`],["finder (0 threshold, 1 A_GMX, 2 Bayes)",st.finder],["clustering chain",cur.chain]];
+  $("tkp").innerHTML=p.map(([a,b])=>`<tr><td>${a}</td><td>${esc(b??"–")}</td></tr>`).join("");}
+ $("tkx").onclick=()=>$("tkbig").style.display="none";$("tkbig").onclick=ev=>{if(ev.target.id==="tkbig")$("tkbig").style.display="none";};
+ document.addEventListener("keydown",ev=>{if(ev.key==="Escape")$("tkbig").style.display="none";});
+ is.onchange=()=>load(is.value);$("tkext").onchange=show;$("tkkind").onchange=show;$("tklin").onchange=show;
+ const h0=decodeURIComponent(location.hash.slice(1));if(stems.some(s=>s[0]===h0))is.value=h0;load(is.value);}
+"""
+
+
+# ---- topic pages: one subject of a module over all its images ------------------------------------------------------
+TKEYS = ("dc_m", "dc_m_err", "dc", "dc_err", "rate", "noise", "gain", "chi2_m", "masked_pct", "hot_columns", "cti_x", "cti_y",
+         "deferred_x", "deferred_y", "glow", "saturated", "events", "event_ratio", "clusters", "sr_dc", "extra_rows_dc",
+         "pedestal", "baseline_rms", "resolved")
+
+
+def write_topics(out, m, ims, ds_of, rows, nav, camp):
+    root = "../"
+    counts = {}
+    for im in ims:
+        p = (ds_of.get(im["stem"]) or (im["phase"], None))[0]
+        counts[p] = counts.get(p, 0) + 1
+    IMS = []
+    for i, im in enumerate(ims):
+        p = (ds_of.get(im["stem"]) or (im["phase"], None))[0]
+        pr = im["params"]
+        IMS.append(dict(n=i + 1, stem=im["stem"], label=im["label"], short=im["label"].split(" · ")[0], phase=str(p),
+                        set=settings_text(pr), sub=f"{pr['npbin']}x{pr['nsbin']} · {pr['ndcm']} sk",
+                        pb=pr["npbin"] * pr["nsbin"], t_on=(pr["exposure"] or 0) + (pr["readout"] or 0) / 2,
+                        t=im["t"].timestamp() * 1000 if im["t"] else None,
+                        exts={e: {k: x.get(k) for k in TKEYS} for e, x in im["exts"].items() if "gain" in x}))
+    common = "const IMS=" + json.dumps(IMS, default=str) + ";" + TOPIC_JS
+    acm = next((im["acm"] for im in ims), "")
+    rep = tool_reports(rows)
+
+    def reports(tools):
+        h = "".join(f"<details><summary>{esc(lab)}: full reports</summary><div class='small'>"
+                    + " · ".join(f"<a href='{root}{esc(hh)}'>{esc(n)}</a>" for n, hh in L["reports"]) + "</div></details>"
+                    for (lab, t), L in sorted(rep.items()) if t in tools and L["reports"])
+        return f"<h2>Reports</h2>{h}" if h else ""
+
+    def g(*pat):
+        return sorted(glob.glob(os.path.join(out, *pat)))
+    stems = [im["stem"] for im in ims]
+    for key, label in TOPICS:
+        intro, body, script = TOPIC_INTRO[key], "", ""
+        if key == "dc":
+            fits = "".join(
+                f"<details{' open' if j == len(ims) - 1 else ''}><summary>#{j + 1} · {esc(im['label'])}</summary>"
+                + thumbs([x for x in (os.path.join(out, "dc_fits", f"{im['stem']}_{e}.png") for e in EXTS) if os.path.isfile(x)],
+                         out, root, lambda x: x.rsplit("_", 1)[-1][:-4])
+                + "<div class='small'>PDFs: " + " · ".join(
+                    f"<a href='{root}plots/{esc(im['stem'])}_FitDarkCurrentProcess_DCfit{t}_{e}.pdf'>{e}{' masked' if t else ''}</a>"
+                    for e in EXTS if e in im["exts"] for t in ("", "_masked")) + "</div></details>"
+                for j, im in enumerate(ims) if any(x.get("resolved") for x in im["exts"].values()))
+            series = [os.path.relpath(x, out) for x in g("dc_series", f"{m}_ACM*_dc.html") + g("dc_series", f"{m}@*_dc.html")]
+            body = ("<div class='btns'><span class='small muted'>units: <select id='u'><option value='bin'>per binned pixel (as fitted)</option>"
+                    "<option value='pix'>per unbinned pixel (/ NPBIN × NSBIN)</option><option value='rate'>rate per unbinned pixel per day</option>"
+                    "</select></span></div><div id='c1'></div><div class='tw' id='t1'></div>"
+                    "<h2>Over time</h2><div class='row2' id='tr'></div>"
+                    f"<h2>The fits of every image (unmasked | masked)</h2>{fits or '<div class=muted>no image with resolved peaks</div>'}"
+                    + (f"<h2>Dark-current series (--dc-series)</h2><div class='btns'>" + "".join(
+                        f"<a class='btn' href='{root}{esc(s)}'>series report: plots, settling, every frame →</a>" for s in series)
+                       + "</div>" if series else "")
+                    + reports(("images", "dc_series")))
+            script = DC_JS
+        elif key == "clusters":
+            gn = g("gain_vs_charge", f"module_{acm}_*.png")
+            widths = [x for s in stems for x in g("tracks", f"widths_{s}_*.png")]
+            hist = [x for s in stems for x in g("hist", f"{s}_*.png")]
+            comp = composite_html(out, m, root, composites(out, m))
+            trk = [[im["stem"], f"#{i + 1} · {im['label']}"] for i, im in enumerate(ims) if im["has_tracks"]]
+            body = ("<div id='c1'></div><div class='row2' id='tr'></div>"
+                    + "<h2>Numbers by image</h2><div id='mt'></div>"
+                    + "<h2>Cluster zoom-ins</h2>" + TRK_HTML
+                    + (f"<h2>Gain against the charge in a pixel (g(n))</h2>{thumbs(gn, out, root)}" if gn else "")
+                    + f"<h2>Fe-55 / Am-241 composites</h2>{comp or '<div class=muted small>none yet (--composite; on in every --phase)</div>'}"
+                    + (f"<details><summary>Cluster width against energy ({len(widths)})</summary>{thumbs(widths, out, root)}</details>" if widths else "")
+                    + (f"<details><summary>Histograms (--hist) ({len(hist)})</summary>{thumbs(hist, out, root)}</details>" if hist else ""))
+            script = (CL_JS + TRK_JS + "trkInit(" + json.dumps(trk) + ",'../image/data/');")
+        elif key == "noise":
+            corr = g("correlated_noise", "synchro_*.png") + [x for s in stems for x in g("correlated_noise", f"{s}.png")]
+            illum = g("illumination", f"ccd_{m}_*.png")
+            sv = g("skip_variance", "*.png")
+            XT = [dict(n=i + 1, label=im["label"], m=im["crosstalk"]) for i, im in enumerate(ims) if im.get("crosstalk")]
+            body = ("<div id='c1'></div><div class='row2' id='tr'></div><h2>Numbers by image</h2><div id='mt'></div>"
+                    "<h2>Crosstalk between the CCDs</h2><div id='xt'></div>"
+                    + (f"<h2>Correlated noise (--correlated-noise)</h2>{thumbs(corr, out, root)}" if corr else "")
+                    + (f"<h2>Skip variance against NDCMPRE (--skip-variance)</h2>{thumbs(sv, out, root)}" if sv else "")
+                    + (f"<h2>Illumination (--illumination)</h2>{thumbs(illum, out, root)}" if illum else ""))
+            script = "const XT=" + json.dumps(XT, default=str) + ";" + NOISE_JS
+        elif key == "defects":
+            dm = defects_html(out, root, defect_maps(out, m))
+            sr = g("sr", f"{m}_ACM*.png") + g("sr", f"{m}@*.png")
+            body = (f"<h2>Composite images and defect maps</h2>{dm or '<div class=muted small>none yet (--defect-map; on in every --phase)</div>'}"
+                    "<h2>Numbers by image</h2><div id='mt'></div>"
+                    + (f"<h2>Serial-register images (--sr)</h2>{thumbs(sr, out, root)}" if sr else "")
+                    + reports(("defects", "sr", "packet")))
+            script = DEF_JS
+        else:
+            body = ("<div class='btns'><select id='fp'><option value=''>every phase</option></select><select id='fs'><option value=''>"
+                    "every setting</option></select><input id='fq' placeholder='filter' size='24'></div><div class='tw' id='il'></div>")
+            script = IMG_JS
+        crumbs = [("Home", f"{root}index.html"), (m, f"{safe(m)}.html"), (label, None)]
+        page(os.path.join(out, "modules", f"{safe(m)}_{key}.html"), f"{m} · {label} · CICERO",
+             f"<h1>{esc(m)} · {esc(label)}</h1><div class='muted small'>{intro}</div>" + body + review_block(f"Reviews and notes: {label}"),
+             root, topbar(root, crumbs, m, nav, "topic", key), tabs(root, m, nav, key, counts),
+             common + script + (review_script(camp, m, key, f"{m} {label}", f"whole {label}") if camp is not None else ""),
+             reviews=camp is not None)
+
+
+TOPIC_INTRO = {
+    "dc": "Every image of the module: each extension's dark current with the clusters masked (filled) and unmasked (open). "
+          "#n: the image's number in time order (the table and the Images tab use the same numbers).",
+    "clusters": "Gain, clusters and events of every image, the zoom-ins on clusters, g(n) and the Fe-55 composites.",
+    "noise": "Read noise and baseline of every image, the crosstalk between the CCDs, correlated noise, skip variance.",
+    "defects": "The median composite images with their defects (hot and cold columns and pixels), and per image the hot "
+               "columns, CTI, glow and serial-register charge.",
+    "images": "Every image of the module, newest last. Click one for its page (picture, fits, numbers)."}
+
+TOPIC_JS = r"""
+const EXS=["EXT1","EXT2","EXT3","EXT4"],$$=id=>document.getElementById(id),plain=s=>s.replace(/<text[^>]*>filled:[^<]*<\/text>/,"");
+const phl=p=>p==="other"?"other":"phase "+p,iml=im=>`<a href="../image/${encodeURIComponent(im.stem)}.html">#${im.n} · ${esc(im.short)}</a>`;
+function conv(im,v,u){if(v==null)return null;if(!u||u==="bin")return v;const px=v/(im.pb||1);if(u==="pix")return px;return im.t_on>0?px*86400/im.t_on:null;}
+function byImage(key,title,ylab,o={}){const L=IMS.filter(im=>EXS.some(e=>im.exts[e]&&im.exts[e][key]!=null));if(!L.length)return `<div class="muted small">${esc(title)}: no values</div>`;
+ const s=dots(L.map(im=>({name:"#"+im.n,sub:im.sub,pts:EXS.filter(e=>im.exts[e]).map(e=>{const x=im.exts[e];return {y:conv(im,x[key],o.u),e:o.err&&(!o.u||o.u==="bin")?x[o.err]:null,y2:o.key2?conv(im,x[o.key2],o.u):null,c:col(e),lab:`#${im.n} ${e}`,short:e.replace("EXT","")};})})),title,ylab,null);
+ return o.key2?s:plain(s);}
+function trends(defs){return defs.map(([k,t,y])=>trend(EXS.map(e=>({name:e,c:col(e),pts:IMS.filter(im=>im.exts[e]&&im.t).map(im=>({t:im.t,y:im.exts[e][k],lab:`#${im.n} ${im.short}`}))})),t,y)).join("");}
+function metricTable(el,opts){const id=el+"s";$$(el).innerHTML=`<div class="btns"><select id="${id}">${opts.map(([k,l],i)=>`<option value="${i}">${esc(l)}</option>`).join("")}</select></div><div class="tw" id="${el}t"></div>`;
+ const draw=()=>{const [k,l,n]=opts[+$$(id).value];$$(el+"t").innerHTML=`<table><tr><th>image</th><th>phase</th><th>setting</th>${EXS.map(e=>`<th><span class="dot" style="background:${col(e)}"></span>${e}</th>`).join("")}</tr>`
+  +IMS.map(im=>`<tr><td>${iml(im)}</td><td>${phl(im.phase)}</td><td>${esc(im.set)}</td>${EXS.map(e=>`<td>${im.exts[e]?f(im.exts[e][k],n||3):"–"}</td>`).join("")}</tr>`).join("")+"</table>";};
+ $$(id).onchange=draw;draw();}
+"""
+
+DC_JS = r"""
+function draw(){const u=$$("u").value,ul={bin:"e-/binned pix",pix:"e-/unbinned pix",rate:"e-/pix/day"}[u];
+ $$("c1").innerHTML=byImage("dc_m","Dark current by image and extension",ul,{u,err:"dc_m_err",key2:"dc"});
+ const R=IMS.filter(im=>EXS.some(e=>im.exts[e]));
+ $$("t1").innerHTML=`<table><tr><th>image</th><th>phase</th><th>setting</th>${EXS.map(e=>`<th><span class="dot" style="background:${col(e)}"></span>${e}</th>`).join("")}<th>max / min</th></tr>`
+  +R.map(im=>{const v=EXS.map(e=>im.exts[e]&&im.exts[e].resolved?conv(im,im.exts[e].dc_m,u):null),ok=v.filter(x=>x>0);
+   return `<tr><td>${iml(im)}</td><td>${phl(im.phase)}</td><td>${esc(im.set)}</td>${v.map((x,i)=>`<td>${x==null?(im.exts[EXS[i]]?"<span class=muted>n/r</span>":"–"):f(x,4)}</td>`).join("")}<td>${ok.length>1?f(Math.max(...ok)/Math.min(...ok)):"–"}</td></tr>`;}).join("")+`</table><div class="small muted">Dark current with the clusters masked [${ul}]; n/r: peaks not resolved (no dark current); max / min: the spread between the extensions.</div>`;}
+$$("u").onchange=draw;draw();
+$$("tr").innerHTML=trends([["rate","Dark-current rate (masked)","e-/pix/day"],["dc_m","Dark current (masked, as fitted)","e-/binned pix"]]);
+"""
+
+CL_JS = r"""
+$$("c1").innerHTML=byImage("gain","Gain by image and extension","ADU/e-");
+$$("tr").innerHTML=trends([["gain","Gain","ADU/e-"],["events","Events per Mpix","per Mpix"]]);
+metricTable("mt",[["clusters","clusters",6],["events","events per Mpix"],["event_ratio","events vs the other CCDs"],["gain","gain [ADU/e-]",5],["masked_pct","pixels masked for the dark current [%]"]]);
+"""
+
+NOISE_JS = r"""
+$$("c1").innerHTML=byImage("noise","Read noise by image and extension","e-");
+$$("tr").innerHTML=trends([["noise","Read noise","e-"],["baseline_rms","Baseline row-to-row rms","ADU"]]);
+metricTable("mt",[["noise","read noise [e-]"],["baseline_rms","baseline row-to-row rms [ADU]"],["pedestal","pedestal level [ADU]",6],["saturated","saturated pixels"]]);
+if(!XT.length)$$("xt").innerHTML="<div class='muted small'>no crosstalk measured</div>";else{
+ $$("xt").innerHTML=`<div class="btns"><select id="xs">${XT.map((x,i)=>`<option value="${i}">#${x.n} · ${esc(x.label)}</option>`).join("")}</select></div><div class="tw" id="xm"></div><div class="small muted">Charge seen in the receiving CCD per electron in the source CCD (× 1e-4); bold: at least 5 sigma.</div>`;
+ const dr=()=>{const M=XT[+$$("xs").value].m,ex=[...new Set(Object.keys(M).flatMap(k=>k.split("->")))].sort();
+  $$("xm").innerHTML=`<table><tr><th>source ↓ / receiver →</th>${ex.map(e=>`<th>${e}</th>`).join("")}</tr>${ex.map(a=>`<tr><td><span class="dot" style="background:${col(a)}"></span>${a}</td>${ex.map(b=>{const v=M[a+"->"+b];if(!v)return "<td class=muted>–</td>";const sg=Math.abs(v[0])>=5*v[1];
+   return `<td title="${f(v[0],3)} ± ${f(v[1],2)}">${sg?"<b>":""}${(v[0]*1e4).toFixed(2)} ± ${(v[1]*1e4).toFixed(2)}${sg?"</b>":""}</td>`;}).join("")}</tr>`).join("")}</table>`;};
+ $$("xs").value=XT.length-1;$$("xs").onchange=dr;dr();}
+"""
+
+DEF_JS = r"""
+metricTable("mt",[["hot_columns","hot columns"],["cti_x","CTI x (first look, per transfer)"],["cti_y","CTI y (first look, per transfer)"],["deferred_x","deferred charge x"],["deferred_y","deferred charge y"],["glow","glow index"],["sr_dc","serial-register dark charge (overscan columns) [e-/pix]"],["extra_rows_dc","dark charge in the rows after the CCD [e-/pix]"]]);
+"""
+
+IMG_JS = r"""
+const P=[...new Set(IMS.map(i=>i.phase))],S=[...new Set(IMS.map(i=>i.set))];
+$$("fp").innerHTML+=P.map(p=>`<option value="${esc(p)}">${phl(p)}</option>`).join("");$$("fs").innerHTML+=S.map(s=>`<option>${esc(s)}</option>`).join("");
+function draw(){const p=$$("fp").value,s=$$("fs").value,q=$$("fq").value.toLowerCase();const L=IMS.filter(i=>(!p||i.phase===p)&&(!s||i.set===s)&&(!q||(i.label+" "+i.stem).toLowerCase().includes(q)));
+ $$("il").innerHTML=`<table><tr><th>image</th><th>phase</th><th>setting</th>${EXS.map(e=>`<th><span class="dot" style="background:${col(e)}"></span>${e} DC masked [e-/pix]</th>`).join("")}<th>noise (mean) [e-]</th><th>file</th></tr>`
+  +L.map(im=>{const nz=EXS.map(e=>im.exts[e]&&im.exts[e].noise).filter(x=>x!=null);return `<tr><td>${iml(im)}</td><td>${phl(im.phase)}</td><td>${esc(im.set)}</td>${EXS.map(e=>`<td>${!im.exts[e]?"–":im.exts[e].resolved?f(im.exts[e].dc_m,4):"<span class=muted>n/r</span>"}</td>`).join("")}<td>${nz.length?f(nz.reduce((a,b)=>a+b,0)/nz.length):"–"}</td><td class="small muted" style="text-align:left">${esc(im.stem)}</td></tr>`;}).join("")+`</table><div class="small muted">${L.length} of ${IMS.length} image(s) · n/r: peaks not resolved</div>`;}
+["fp","fs"].forEach(i=>$$(i).onchange=draw);$$("fq").oninput=draw;draw();
 """

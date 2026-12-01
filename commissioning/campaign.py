@@ -628,9 +628,10 @@ def tool_fields(tool):
     return __import__(mod).FIELDS
 
 
-def campaign_index(camp, tool_views, path, crit):
+def campaign_index(camp, tool_views, path, crit, keep=None):
     """DIR/index.html: one row per CCD with every tool's verdict (worst over the tool's views), the reasons
-    (prefixed with the tool) and links to the tools' overviews. tool_views: {tool: (href, [views])}."""
+    (prefixed with the tool) and links to the tools' overviews. tool_views: {tool: (href, [views])}. keep: a dict
+    that receives the page's data (fields, criteria, definitions: for the campaign pages)."""
     per, tools = {}, []
     fields, sections, metrics, cell = {}, [], {}, []
     for tool, (href, views) in tool_views.items():
@@ -732,4 +733,6 @@ def campaign_index(camp, tool_views, path, crit):
                          "rate of the series (settling plateau, else the latest image) and of the serial-register images. 'Cells show' maps any "
                          "value over all CCDs. Click a cell for the reasons, the reviews, every tool's links and values.")
     write_overview(path, data)
+    if keep is not None:
+        keep.update(data)
     return rows

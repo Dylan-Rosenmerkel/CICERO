@@ -654,6 +654,23 @@ class SitePages(unittest.TestCase):
         self.assertTrue(d[0]["label"].startswith("14 Dec 2026 10:00 – 11:00 · 2 images"))
         self.assertNotIn("i1", d[0]["label"])                               # labelled by time and parameters only
 
+    def test_older_pages_move_to_legacy(self):
+        import site_campaign as SC
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "tracks"))
+            open(os.path.join(d, "overview.html"), "w").write("<html><head></head><a href='tracks/index.html'>t</a></html>")
+            open(os.path.join(d, "tracks", "index.html"), "w").write("<html><head></head><img src='a.png'></html>")
+            done = SC.move_legacy(d)
+            self.assertEqual(sorted(p for _, p in done), ["legacy/overview.html", "legacy/tracks/index.html"])
+            ov = open(os.path.join(d, "legacy", "overview.html")).read()
+            self.assertIn("<base href='../'>", ov)                            # its links resolve from the campaign folder
+            self.assertIn("legacy/tracks/index.html", ov)                     # and point to the other older pages
+            self.assertIn("<base href='../../tracks/'>", open(os.path.join(d, "legacy", "tracks", "index.html")).read())
+            stub = open(os.path.join(d, "tracks", "index.html")).read()
+            self.assertIn(SC.STUB, stub)
+            self.assertIn("../campaign/index.html", stub)                    # the old address leads to the new pages
+            self.assertEqual(len(SC.move_legacy(d)), 2)                       # a second build keeps the older pages
+
     def test_viewer_png_and_lut(self):
         import numpy as np
         import zlib, struct

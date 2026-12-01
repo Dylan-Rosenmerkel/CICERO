@@ -208,8 +208,11 @@ gain held; without cluster files, the pixels above 3 e-). The difference is the 
 tails. Both are in `summary.txt`, `fit_quality.csv` (`dc`, `dc_masked`, `chi2ndf_masked`, `masked_pct`) and the
 images overview, and as PDFs (`*_FitDarkCurrentProcess_DCfit_EXTn.pdf`, `*_DCfit_masked_EXTn.pdf`).
 
-`dc_fits/index.html` ("Dark current by extension", linked from the overview) puts the extensions next to each other,
-one colour per extension, masked or unmasked fit at a click:
+Each module's **Dark current** tab (`modules/<module>_dc.html`) puts every image's extensions next to each other
+(masked filled, unmasked open), in three units: per binned pixel (as fitted), per unbinned pixel (/ NPBIN x NSBIN) or
+the rate per unbinned pixel per day (also / (exposure + readout / 2)); a table with the spread between the extensions,
+the trends, and every fit. The phase pages do the same per dataset and compare the datasets. The older page
+`legacy/dc_fits/index.html` has these views:
 - **Image** (one module): each extension's dark current with errors against the module median, the pixel-charge
   histograms of all extensions overlaid, and a table with each extension's difference from the median (> 20 % red);
 - **Array** (one image setting): the latest image of every module, its four extensions side by side;
@@ -220,7 +223,7 @@ one colour per extension, masked or unmasked fit at a click:
   readout / 2)); plain divisions, so charge that does not grow with binning or time (serial register, readout)
   stays in the number.
 CCDs whose electron peaks are not resolved (e.g. 1-skip images) have no measured dark current and are left out of the
-charts. Open a view directly with `dc_fits/index.html#array`, `#trend` or `#compare`.
+charts.
 
 ### Commissioning studies
 
@@ -281,10 +284,11 @@ compare with earlier behaviour.
 
 | file | content |
 |---|---|
-| `index.html` | home: a box per module and extension -> `modules/` (module and phase pages) -> `image/` (image pages) |
-| `overview.html` | every CCD with every number (all tools, distributions, the full table, criteria) |
+| `index.html` | home: a box per module and extension -> `modules/` (module, phase and topic pages) -> `image/` (image pages) |
+| `campaign/` | every CCD with every number: grid, needs attention, distributions, the full table (CSV), studies, criteria |
+| `legacy/` | the older pages: the previous overview and the tools' / studies' index pages |
 | `summary.txt` | the fits per CCD, the clustering chain of every CCD and why, verdicts, every run, as text |
-| `images/`, `packet/`, `dc_series/`, `defects/`, `sr/` | each tool's overview (`index.html`) and module pages |
+| `packet/`, `dc_series/`, `defects/`, `sr/` | each tool's module reports (linked from the module pages) |
 | `root/` | cluster files, one per CCD (`panaSKImg_clustersRec_<image>_ext<n>.root`); `root_files.txt` lists them |
 | `root_gaincorr*/`, `gain_vs_charge/` | with `--gain-correction` |
 | `hist/` | with `--hist` |

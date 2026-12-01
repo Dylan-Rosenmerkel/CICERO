@@ -11,8 +11,8 @@ and an image for the viewer and every number. Images given with `--phase N` land
 
 Every phase preset clusters with A_GMX, writes g(n)-corrected cluster files, runs the Fe-55 composite on them and
 makes the defect maps (median composite images). Each phase has a preset that switches on its options: `--phase 1`, `--phase 2`, `--phase 3` (options you give
-yourself win). Every image always gets its dark-current fit unmasked and with the clusters masked; `dc_fits/index.html` compares
-the extensions (per image, over the array, over time).
+yourself win). Every image always gets its dark-current fit unmasked and with the clusters masked; each module's Dark current tab
+compares the extensions (per image and over time), the phase pages per dataset.
 
 Status of each tool: tested on real data unless it says otherwise; see [STATUS.md](STATUS.md). Limits are
 placeholders until the group sets them (`--criteria FILE`).
