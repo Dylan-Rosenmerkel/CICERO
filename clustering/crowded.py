@@ -367,17 +367,16 @@ def _lines(mu, A, sig, tol=2.0, min_len=20.0, min_n=3, max_lines=4, seed=0):
         if rem.size < min_n: break
         best = None
         P = rem if rem.size <= 40 else rng.choice(rem, 40, replace=False)
-        # every pair (i < j, in loop order) of the sample at once: line through the two centres, inliers of each line
-        ii, jj = np.triu_indices(len(P), 1)
-        p, u = mu[P[ii]], mu[P[jj]] - mu[P[ii]]; nn = np.sqrt((u * u).sum(1))
-        ok = nn >= 4
-        p, u = p[ok], u[ok] / nn[ok, None]
-        d = np.abs((mu[rem, 0][None, :] - p[:, :1]) * u[:, 1:] - (mu[rem, 1][None, :] - p[:, 1:]) * u[:, :1])
-        inm = d < tol + 0.5 * sig[rem][None, :]
-        for r in np.nonzero(inm.sum(1) >= min_n)[0]:
-            inl = rem[inm[r]]
-            sc = A[inl].sum()
-            if best is None or sc > best[0]: best = (sc, inl)
+        for i in range(len(P)):
+            for j in range(i + 1, len(P)):
+                p, q = mu[P[i]], mu[P[j]]; u = q - p; nn = np.linalg.norm(u)
+                if nn < 4: continue
+                u = u / nn
+                d = np.abs((mu[rem, 0] - p[0]) * u[1] - (mu[rem, 1] - p[1]) * u[0])
+                inl = rem[d < tol + 0.5 * sig[rem]]
+                if inl.size < min_n: continue
+                sc = A[inl].sum()
+                if best is None or sc > best[0]: best = (sc, inl)
         if best is None: break
         inl = best[1]
         cc = np.average(mu[inl], 0, weights=A[inl]); u = np.linalg.eigh(np.cov((mu[inl] - cc).T, aweights=A[inl]))[1][:, 1]
