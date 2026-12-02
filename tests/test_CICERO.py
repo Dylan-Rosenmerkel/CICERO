@@ -789,5 +789,118 @@ class SitePages(unittest.TestCase):
         self.assertEqual(SP.f(2.5e-5), "2.50e-05")
 
 
+class FastPathsIdentical(unittest.TestCase):
+    """The A_GMX / Bayes speed-ups (2026-12-02) give the same bits as the code they replace."""
+
+    def setUp(self):
+        import numpy as np
+        for d in ("engine", "clustering", "commissioning"):
+            p = os.path.join(SW, d)
+            if p not in sys.path:
+                sys.path.insert(0, p)
+        self.np = np
+
+    def _image(self):
+        """a small skipper image in e-: dark charge, read noise, a few X-rays and one elongated deposit"""
+        np = self.np
+        rng = np.random.default_rng(3)
+        H, W = 60, 90
+        Q = rng.poisson(0.05, (H, W)) + rng.normal(0, 0.15, (H, W))
+        yy, xx = np.mgrid[0:H, 0:W]
+        for y0, x0, A, s in ((15, 20, 1600, 0.6), (17, 23, 400, 1.2), (40, 60, 1600, 0.3), (45, 30, 90, 0.8)):
+            Q += A * np.exp(-0.5 * ((yy - y0) ** 2 + (xx - x0) ** 2) / s ** 2) / (2 * np.pi * s * s)
+        Q += 30 * np.exp(-0.5 * ((yy - 30 - 0.4 * (xx - 50)) ** 2) / 0.5 ** 2) * ((xx > 50) & (xx < 75))
+        return Q, np.ones((H, W), bool)
+
+    def test_exact_numba_matches_numpy_and_scipy(self):
+        np = self.np
+        import exact_numba as XN
+        from scipy.special import ndtr
+        rng = np.random.default_rng(1)
+        if XN.NDTR_FMA is not None:
+            x = np.r_[rng.normal(0, 3, 200000), np.linspace(-40, 40, 20001)]
+            self.assertTrue(np.array_equal(XN._ndtr_vec(x, XN.NDTR_FMA), ndtr(x)))
+        if XN.INTERP_FMA is not None:
+            xp = np.sort(rng.random(300)); fp = rng.random(300); x = rng.uniform(-0.1, 1.1, 100000)
+            self.assertTrue(np.array_equal(XN._interp_vec(x, xp, fp, XN.INTERP_FMA), np.interp(x, xp, fp)))
+
+    def test_em_and_evaluate(self):
+        np = self.np
+        import gmx as GX
+        if not GX.EM_NUMBA:
+            self.skipTest("numba not installed")
+        Q, valid = self._image()
+        R = Q - 0.05; Rp = np.clip(R, 0, None); eps = np.full(Q.shape, 0.2)
+        mix = GX.Mix([1500, 350, 1500, 80, 60, 60], [[15, 20], [17, 23], [40, 60], [45, 30], [34, 60], [38, 70]],
+                     [[0.4, 0.4, 0.0], [1.4, 1.4, 0.0], [0.1, 0.1, 0.0], [0.6, 0.6, 0.0], [0.3, 2.0, 0.6], [0.3, 2.0, 0.6]])
+        for kw in (dict(), dict(iso=True), dict(fix_shape=True)):
+            a = GX.em_numba(mix, Rp, eps, valid, 12, **kw)
+            b = GX.em(mix, Rp, eps, valid, 12, **kw)
+            for x, y in ((a.A, b.A), (a.mu, b.mu), (a.S, b.S)):
+                self.assertTrue(np.array_equal(x, y), kw)
+        fit = GX.em(mix, Rp, eps, valid, 12)
+        for x, y in zip(GX._evaluate_py(fit, Q.shape, valid), GX.evaluate(fit, Q.shape, valid)):
+            self.assertTrue(np.array_equal(x, y))
+
+    def test_null_logp_and_table(self):
+        np = self.np
+        import gmx as GX
+        from scipy import stats
+        rng = np.random.default_rng(2)
+        lam = rng.uniform(1e-4, 2.0, 5000); s = rng.uniform(0.05, 0.4, 5000)
+        for j in (1, 2, 3, 4, 7):
+            n = np.full(lam.size, float(j)); tot = np.zeros(lam.size)
+            for d in range(-3, 4):          # the formula with the scipy distribution objects (before 2026-12-02)
+                k = n + d
+                pk = np.where(k >= 0, stats.poisson.pmf(np.maximum(k, 0), lam), 0.0)
+                tot += pk * (stats.norm.cdf((n + 0.5 - k) / s) - stats.norm.cdf((n - 0.5 - k) / s))
+            ref = np.log(np.maximum(tot, 1e-300))
+            self.assertTrue(np.array_equal(GX.pix_null_logp(n, lam, s), ref), j)
+        self.assertTrue(np.array_equal(GX.null_logp_table(lam, s, 4),
+                                       np.stack([GX.pix_null_logp(np.full(lam.size, float(j)), lam, s) for j in (1, 2, 3, 4)])))
+
+    def test_components_match_scipy(self):
+        np = self.np
+        import crowded_shapes as CS
+        from scipy.sparse.csgraph import connected_components
+        rng = np.random.default_rng(4)
+        for _ in range(200):
+            n = int(rng.integers(2, 25))
+            a = np.triu(rng.random((n, n)) < 0.12, 1)
+            nc, lab = CS._components(a)
+            nc2, lab2 = connected_components(a, directed=False)
+            self.assertEqual(nc, nc2)
+            self.assertTrue(np.array_equal(lab, lab2))
+
+    def test_clustering_with_and_without_shortcuts(self):
+        """general_cluster(mix_only=True) gives the first pass's clouds; crowded mode with it = the full first pass"""
+        np = self.np
+        import gmx as GX
+        Q, valid = self._image()
+        full, inf = GX.general_cluster(Q, valid, return_info=True, split_crossings=True)
+        _, inf2 = GX.general_cluster(Q, valid, return_info=True, split_crossings=True, mix_only=True)
+        for x, y in ((inf["mix"].A, inf2["mix"].A), (inf["mix"].mu, inf2["mix"].mu), (inf["mix"].S, inf2["mix"].S)):
+            self.assertTrue(np.array_equal(x, y))
+        self.assertGreater(len(full), 2)
+
+    def test_bayes_cache(self):
+        """finder.nbhd_logJ with NB_CACHE (prepare_run -> apply): the same values, from the cache"""
+        np = self.np
+        import finder as FD
+        rr = np.array([0, 0, 1, 2]); cc = np.array([0, 1, 1, 1])
+        LG = np.log(np.random.default_rng(5).uniform(0.1, 2.0, (4, FD.KCAP + 4)))
+        wsig = FD.sigma_prior("physics")
+        a = FD.nbhd_logJ(rr, cc, LG, 8, FD.SIG_NODES, wsig)
+        FD.NB_CACHE = {}
+        try:
+            b = FD.nbhd_logJ(rr, cc, LG, 8, FD.SIG_NODES, wsig)
+            c = FD.nbhd_logJ(rr, cc, LG, 8, FD.SIG_NODES, wsig)
+            self.assertEqual(len(FD.NB_CACHE), 1)
+        finally:
+            FD.NB_CACHE = None
+        for x, y, z in zip(a, b, c):
+            self.assertTrue(np.array_equal(x, y, equal_nan=True) and np.array_equal(x, z, equal_nan=True))
+
+
 if __name__ == "__main__":
     unittest.main()

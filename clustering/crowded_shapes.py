@@ -126,7 +126,8 @@ def shape_cluster(Q, valid, bg, hints, return_pixels=False, return_info=False, n
     import gmx as GX
     import crowded as CR
     H, W = Q.shape
-    cl0, info = GX.general_cluster(Q, valid, bg, return_info=True, split_crossings=True, **kw)
+    # only the fitted clouds of this first pass are used (mix_only: no clusters, few-electron finder or labels)
+    _, info = GX.general_cluster(Q, valid, bg, return_info=True, split_crossings=True, mix_only=True, **kw)
     bgh, _ = GX.hot_columns_as_dark(Q, valid, bg)
     R = np.where(valid, Q - bgh.mean, 0.0); Rp = np.clip(R, 0, None); V = np.where(valid, bgh.var, 1e6)
     eps = np.sqrt(np.where(valid, bgh.var, 1.0))
@@ -239,6 +240,35 @@ def _neck_ratio(mu, A, S, p, q, smooth):
     return float(dens[8:33].min() / max(min(dens[0], dens[-1]), 1e-9))
 
 
+try:
+    import numba as _nb
+
+    @_nb.njit(cache=True)
+    def _cc_dense(adj):
+        """connected components of a small dense symmetric graph, labelled as scipy's connected_components (the
+        component of the lowest unlabelled node gets the next label)"""
+        n = adj.shape[0]
+        lab = np.full(n, -1, np.int64); st = np.empty(n, np.int64); nc = 0
+        for s0 in range(n):
+            if lab[s0] >= 0:
+                continue
+            lab[s0] = nc; st[0] = s0; top = 1
+            while top:
+                top -= 1; a = st[top]
+                for b in range(n):
+                    if (adj[a, b] or adj[b, a]) and lab[b] < 0:
+                        lab[b] = nc; st[top] = b; top += 1
+            nc += 1
+        return nc, lab
+
+    def _components(cut):
+        # the neck test below labels ~17000 small trees per crowded CCD: scipy's per-call input checks dominated
+        return _cc_dense(np.ascontiguousarray(cut, dtype=np.bool_))
+except ImportError:
+    def _components(cut):
+        return connected_components(cut, directed=False)
+
+
 def split_cluster(mu, A, S, l_branch=10.0, ang_max=40.0, f_lobe=0.2, neck_max=0.35, lobe_max=15.0, smooth=0.8, neck_max_clouds=150):
     """sub-labels (0 = the main object) for the clouds of one cluster: junction and neck rules"""
     n = len(mu); sub = np.zeros(n, int)
@@ -276,7 +306,7 @@ def split_cluster(mu, A, S, l_branch=10.0, ang_max=40.0, f_lobe=0.2, neck_max=0.
         sa = adj[np.ix_(idx, idx)]; best = None
         for a, b in zip(*np.nonzero(np.triu(sa))):
             cut = sa.copy(); cut[a, b] = cut[b, a] = False
-            ncomp, lab = connected_components(cut, directed=False)
+            ncomp, lab = _components(cut)
             if ncomp != 2: continue
             p, q = idx[lab == 0], idx[lab == 1]
             if min(A[p].sum(), A[q].sum()) < f_lobe * A[idx].sum(): continue

@@ -66,6 +66,7 @@ import copy
 import datetime
 import json
 import math
+import multiprocessing
 import os
 import sys
 import time
@@ -772,7 +773,7 @@ def agmx_valid(shape, active, first_row, binning=(1, 1)):
 
 
 def agmx_clusters(Q, valid, crowded="auto", crowded_shapes="on", fewe="off", fewe_lam=None, fewe_RN=None, bg=None,
-                  sigma=None, binning=(1, 1), fewe_threshold=None, fewe_nm=None):
+                  sigma=None, binning=(1, 1), fewe_threshold=None, fewe_nm=None, fewe_cache=None):
     """A_GMX (adaptive_cluster engine 'gmx') on the image Q [e-]; returns (rows, cols, charge [e-], offsets, extras
     {agmx_*: array, finder, p_event, N_post, sigma_post}, info). Clusters without pixels or a finite energy are
     dropped (as agmx_root). fewe / fewe_lam / fewe_RN: the Bayesian few-electron switch (agmx_switch via
@@ -795,7 +796,8 @@ def agmx_clusters(Q, valid, crowded="auto", crowded_shapes="on", fewe="off", few
             bg = None
     cl, info = AD.adaptive_cluster(Qv, valid, bg, sigma=sigma, engine="gmx", return_pixels=True, return_info=True,
                                    crowded=crowded, crowded_shapes=crowded_shapes, fewe=fewe, fewe_lam=fewe_lam,
-                                   fewe_RN=fewe_RN, binning=binning, fewe_threshold=fewe_threshold, fewe_nm=fewe_nm)
+                                   fewe_RN=fewe_RN, binning=binning, fewe_threshold=fewe_threshold, fewe_nm=fewe_nm,
+                                   fewe_cache=fewe_cache)
     if pad:
         info["padded_rows"] = int(pad)
     cl = [c for c in cl if np.isfinite(c.get("E", np.nan)) and "_pix" in c and len(c["_pix"][0])]
@@ -1023,7 +1025,7 @@ def process_image(path, out_dir, curve=None, clusterer="threshold", thresholds="
                   ev_per_e=None, exts=None, autoconfig_args=(), panaskimg_json=None, props_from=None,
                   crowded="auto", crowded_shapes="on", first_row=None, save_fits=False, write=True, verbose=True,
                   keep_arrays=False, gain_override=None, outputs=None, all_ext=True, plots=False, tune=False,
-                  fewe="off", fewe_pool=None, mask_cols=None, characterisation=None):
+                  fewe="off", fewe_pool=None, mask_cols=None, characterisation=None, ccd_jobs=1, _pre=None, _only=None):
     """Process every CCD of one image (read once) and write OUT/panaSKImg_clustersRec_<stem>_ext<n>.root.
 
     outputs: [(key, clusterer, folder, curve)] -> one cluster file per CCD for each entry, all from the same pedestal
@@ -1051,7 +1053,11 @@ def process_image(path, out_dir, curve=None, clusterer="threshold", thresholds="
     (lam_map, R_N)} run-pooled dark charge (agmx_switch.prepare_run); mask_cols: {ext number: [columns]} taken out of
     the active region (pedestal, fit, clusters; e.g. the first-column artefact); characterisation: the image's record
     from characterise.py (plans per CCD; written as TNamed 'characterisation').
+    ccd_jobs: CCDs processed at the same time (processes; default 1). Step 1 (the module-wide measurement) runs once
+    here; each worker runs steps 2-7 of one CCD with it (_pre, _only) and the records are merged in CCD order, so the
+    output is the same as with ccd_jobs=1. Inside a daemonic worker (multiprocessing.Pool) the CCDs run one by one.
     Returns a summary dict (per CCD: fit, thresholds, n clusters, timings)."""
+    call = dict(locals())
     T = {"start": time.time()}
     stem = naming.image_stem(path)
     img = read_image(path, autoconfig_args)
@@ -1076,28 +1082,34 @@ def process_image(path, out_dir, curve=None, clusterer="threshold", thresholds="
     first_row = geo["id_row_start"] if first_row is None else first_row
 
     # ---- 1. autoconfig measurements of every CCD (needed for the module-wide number of fitted peaks)
-    meas = {}
-    for (n, data), name in zip(img["exts"], names):
-        if exts and n not in exts:
-            continue
-        r = A.analyse_extension(data, name, geo, args, gp.get(name, 1.0))
-        meas[n] = r
-    live = [r for r in meas.values() if not r["dead"]]
-    fs = autoconfig_fit_settings(live, args) if live else {}
-    # unresolved outliers (a flooded CCD among good ones), as autoconfig's measured.json 'skip'
-    outliers = []
-    if live:
-        rs = copy.deepcopy(live)
-        A.choose_peaks(rs, args)
-        for r in rs:
-            r["fit"] = A.fit_settings(r)
-        outliers = A.set_dark_current_fit(json.loads(A.REFERENCE_JSON), rs) or []
+    if _pre is None:
+        meas = {}
+        for (n, data), name in zip(img["exts"], names):
+            if exts and n not in exts:
+                continue
+            r = A.analyse_extension(data, name, geo, args, gp.get(name, 1.0))
+            meas[n] = r
+        live = [r for r in meas.values() if not r["dead"]]
+        fs = autoconfig_fit_settings(live, args) if live else {}
+        # unresolved outliers (a flooded CCD among good ones), as autoconfig's measured.json 'skip'
+        outliers = []
+        if live:
+            rs = copy.deepcopy(live)
+            A.choose_peaks(rs, args)
+            for r in rs:
+                r["fit"] = A.fit_settings(r)
+            outliers = A.set_dark_current_fit(json.loads(A.REFERENCE_JSON), rs) or []
+    else:                                        # a ccd_jobs worker: the parent's step 1
+        meas, fs, outliers = _pre
     T["measure"] = time.time()
+    todo = [n for n, _ in img["exts"] if n in meas]
+    if ccd_jobs > 1 and _only is None and len(todo) > 1 and not multiprocessing.current_process().daemon:
+        return _ccd_parallel(call, (meas, fs, outliers), todo, T)
 
     summary = dict(image=path, stem=stem, version=VERSION, clusterer=clusterer, thresholds=str(thresholds),
                    curve=curve, ccds={}, files=[])
     for n, raw in img["exts"]:
-        if n not in meas:
+        if n not in meas or (_only is not None and n not in _only):
             continue
         r, ext = meas[n], f"EXT{n}"
         rec = dict(ext=ext, resolved=bool(r.get("resolved")), lam01=r.get("lam01") if r.get("resolved") else None)
@@ -1273,7 +1285,8 @@ def process_image(path, out_dir, curve=None, clusterer="threshold", thresholds="
                                                                   pool[1] if pool else None, bg_k, sig_k,
                                                                   binning=(int(h0.get("NPBIN", 1) or 1), int(h0.get("NSBIN", 1) or 1)),
                                                                   fewe_threshold=pool[2] if pool and len(pool) > 2 else None,
-                                                                  fewe_nm=pool[3] if pool and len(pool) > 3 else None)
+                                                                  fewe_nm=pool[3] if pool and len(pool) > 3 else None,
+                                                                  fewe_cache=pool[4] if pool and len(pool) > 4 else None)
                 if dec is not None:
                     if ainfo.get("padded_rows"):
                         dec["fallbacks"].append(f"image padded with {ainfo['padded_rows']} invalid rows for A_GMX "
@@ -1535,6 +1548,25 @@ def save_calibrated(path, e_img, rows, cols):
 # =============================================================================
 # CLI
 # =============================================================================
+def _ccd_job(a):
+    call, pre, n = a
+    return process_image(**dict(call, ccd_jobs=1, _pre=pre, _only={n}))
+
+
+def _ccd_parallel(call, pre, todo, T):
+    """process_image's CCDs in ccd_jobs processes (one CCD each), merged in CCD order as the serial loop writes them"""
+    import concurrent.futures as cf
+    with cf.ProcessPoolExecutor(max_workers=min(call["ccd_jobs"], len(todo)), mp_context=multiprocessing.get_context("spawn")) as ex:
+        parts = list(ex.map(_ccd_job, [(call, pre, n) for n in todo]))
+    summary = dict(parts[0], ccds={}, files=[])
+    for s in parts:
+        summary["ccds"].update(s["ccds"])
+        summary["files"] += s["files"]
+    summary["t"] = dict(read=T["read"] - T["start"], measure=T["measure"] - T["read"], total=time.time() - T["start"],
+                        ccd_jobs=min(call["ccd_jobs"], len(todo)))
+    return summary
+
+
 def _job(a):
     path, out, kw = a
     try:
@@ -1635,7 +1667,8 @@ def auto_tasks(imgs, out, kw, gain=None, gain_file=None, skip_start=0, log=print
                         f"agmx_switch.prepare_run failed ({type(e).__name__}: {e}) -> single-image estimate")
                 continue
             for i, (t, rec) in enumerate(members):
-                t[2].setdefault("fewe_pool", {})[n] = (lam_maps[i], R_N, run["threshold"], run["nm"])
+                t[2].setdefault("fewe_pool", {})[n] = (lam_maps[i], R_N, run["threshold"], run["nm"],
+                                                       (run.get("nb_caches") or [None] * len(members))[i])
                 c = rec["ccds"][ext]
                 c["plan"]["fewe_pool"] = dict(n_images=len(members), lam_median=float(np.median(
                     np.broadcast_to(lam_maps[i], imgs_q[i][1].shape)[imgs_q[i][1]])), R=float(np.sum(R_N)),
@@ -1669,7 +1702,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("images", nargs="+", help="raw skip-averaged images (.fz/.fits/.fits.bz2) or .txt lists")
     ap.add_argument("-o", "--out", required=True, help="output folder")
-    ap.add_argument("-j", "--jobs", type=int, default=1, help="images in parallel (processes; keep <= 2)")
+    ap.add_argument("-j", "--jobs", type=int, default=1, help="processes: images in parallel, and with fewer images "
+                    "than -j the CCDs of each image too (-j // images per image; keep <= 2)")
     ap.add_argument("--clusterer", choices=("auto", "threshold", "agmx", "both"), default="auto",
                     help="auto (default): the characterisation front end (characterise.py) chooses the chain per CCD")
     ap.add_argument("--gain", default=None, help="gain [ADU/e-] for CCDs whose comb cannot be measured: G or "
@@ -1710,10 +1744,13 @@ def main(argv=None):
             print(f"NOT PROCESSED {f}: {why}", file=sys.stderr)
     else:
         tasks = [(p, a.out, kw) for p in imgs]
+    if tasks and a.jobs > len(tasks):           # spare processes: the CCDs of each image in parallel (same output)
+        tasks = [(p, o, dict(k, ccd_jobs=a.jobs // len(tasks))) for p, o, k in tasks]
     if a.jobs > 1 and len(tasks) > 1:
-        from multiprocessing import get_context
-        with get_context("spawn").Pool(min(a.jobs, len(tasks))) as pool:
-            for s, err in pool.imap_unordered(_job, tasks):
+        import concurrent.futures as cf           # (not multiprocessing.Pool: its daemonic workers cannot start the
+        from multiprocessing import get_context    # CCD processes)
+        with cf.ProcessPoolExecutor(min(a.jobs, len(tasks)), mp_context=get_context("spawn")) as ex:
+            for s, err in ex.map(_job, tasks):
                 (results.append(s) if s else failed.append(err))
     else:
         for t in tasks:

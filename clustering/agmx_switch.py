@@ -208,8 +208,9 @@ def _inside(mask, y, x):
 
 
 def apply(Q, valid, clusters, info, e_per_e, mode="auto", lam_map=None, R_N=None, return_pixels=True, threshold=None,
-          nm=None):
+          nm=None, nb_cache=None):
     """the switch on one image after A_GMX: returns (clusters, info) with info['fewe'].
+    nb_cache: this image's neighbourhood evidences from prepare_run (nb_caches[k]): reused where the inputs agree
     lam_map, R_N, threshold, nm: the run's dark-charge map of this image, event rates, P(event) cut and pooled noise
     model (prepare_run(..., full=True)); each None: this image's own estimate (single-image mode: its own noise fit
     keeps a ~1 / n_pixels excursion weight and its own fake budget F_FAKE x its Bayes area - both strict on small
@@ -234,7 +235,12 @@ def apply(Q, valid, clusters, info, e_per_e, mode="auto", lam_map=None, R_N=None
         rec.update(used=False, reason="f_c above the cut everywhere")
         info["fewe"] = rec
         return clusters, info
-    nb, lam_map, R_N = bayes_catalogue(m, valid, lam_map, R_N)
+    if nb_cache is not None:
+        FD.NB_CACHE = dict(nb_cache)
+    try:
+        nb, lam_map, R_N = bayes_catalogue(m, valid, lam_map, R_N)
+    finally:
+        FD.NB_CACHE = None
     lam = float(np.median(np.broadcast_to(lam_map, valid.shape)[valid]))
     only3 = lam >= lam_2e()
     # Bayes region: valid pixels of non-'agmx' blocks farther than HALO from every big-deposit pixel
@@ -309,11 +315,15 @@ def prepare_run(images, prior=None, full=False, **kw):
     nm_pooled=True unless given): [(Q, valid)] -> (lam_maps, R_N); with full=True a dict(lam_maps, R_N, threshold,
     nm, lam) - threshold = the run's P(event) cut (run_threshold over all images). For image k pass
     adaptive_cluster(..., fewe='auto', fewe_lam=lam_maps[k], fewe_RN=R_N, fewe_threshold=threshold, fewe_nm=nm)
-    (the recommended run-pooled mode; switch_validation/VALIDATION.md)"""
+    (the recommended run-pooled mode; switch_validation/VALIDATION.md). full=True also returns nb_caches: per image the
+    neighbourhood evidences of the pooled pass, for adaptive_cluster(..., fewe_cache=nb_caches[k]) (saves repeating
+    them in the image's catalogue; results identical)"""
     kw.setdefault("nm_pooled", True)
+    if full:
+        kw.setdefault("keep_nb_cache", True)
     res = PL.process_group(images, prior or FD.Prior(binning=BINNING), gain=1.0, **kw)
     if not full:
         return res["lam_maps"], res["R_N"]
     lam = float(np.median(np.concatenate([np.asarray(m)[v] for m, (_, v) in zip(res["lam_maps"], images)])))
     return dict(lam_maps=res["lam_maps"], R_N=res["R_N"], threshold=run_threshold(res["nbs"], res["area"], lam),
-                nm=res["noise"][0]["nm"], lam=lam)
+                nm=res["noise"][0]["nm"], lam=lam, nb_caches=res.get("nb_caches"))

@@ -3,6 +3,77 @@
 > Development notes, written while CICERO was developed inside the comm_scripts repository: paths such as `wip/`,
 > `src/` and `utils/` refer to that repository, where the benchmarks and validation harnesses are kept.
 
+## 2026-12-02: A_GMX, Bayes finder and CCD-parallel speed-ups (results unchanged)
+
+Every change below gives the same bits as the code it replaces. The rule was checked against a copy of the committed
+code. Every cluster field and pixel list matched, as did every ROOT branch and every record apart from timings, on:
+- DM09 Image_5 (4 CCDs);
+- Fe-55 DM28 Image_8 (4 CCDs, crowded mode);
+- AMtest (4 CCDs, very crowded);
+- binned 20x20 and 10x10;
+- L2 103, real and with injected 2-10 e- events (1098 Bayes clusters);
+- fewe auto / on;
+- `AGMX_NUMBA=0`.
+
+`tests/test_CICERO.py` (FastPathsIdentical) keeps the exact-match checks.
+
+| change | where | what |
+|---|---|---|
+| no scipy.stats in the pixel null probability | `gmx.pix_null_logp` | same formulas; the read-noise terms depend on d and s only |
+| blank simulations: null probabilities tabulated once | `gmx.count_threshold`, `null_logp_table`, `_group_stats(tab=)` | lam, s are the same in every blank |
+| crowded mode: the first pass stops after the fit | `gmx.general_cluster(mix_only=)`, `crowded_shapes.shape_cluster` | its clusters were discarded |
+| crossing split: all RANSAC pairs at once | `crowded._lines` | same pairs, order, tie-breaks |
+| EM pass: erf per footprint row / column | `gmx._em_pass` | the exact pixel integral is separable |
+| EM loop compiled (M-step, table inversion) | `gmx.em_loop` | ~20000 small EMs per crowded CCD |
+| evaluate() compiled | `gmx.evaluate` | same entries in the same order |
+| interp / ndtr bit-identical in numba | `clustering/exact_numba.py` | see below |
+| neck test: own connected components | `crowded_shapes._components` | scipy's per-call checks dominated |
+| Bayes: pooled-pass evidences reused in the worker | `finder.NB_CACHE`, `pipeline.process_group(keep_nb_cache=)`, `agmx_switch.apply(nb_cache=)`, `adaptive_cluster(fewe_cache=)`, `fewe_pool[n][4]` | keyed by a hash of all inputs |
+| CCDs of an image in parallel | `native_pipeline.process_image(ccd_jobs=)`; `-j` of native_pipeline / run_CICERO | spare processes only: -j stays the number of working processes |
+
+**Exactness.** numpy's interp and scipy's cephes ndtr are compiled with FMA contraction on arm64 macOS: a plain numba
+port differs by 1 ulp in a few % of the values. exact_numba finds the variant that reproduces the library at import
+(`INTERP_FMA`, `NDTR_FMA`); when neither does, gmx keeps the numpy / scipy code. erf / erfc are not mutually
+recursive: recursion breaks numba's disk cache, which segfaults.
+
+**Times per CCD (A_GMX):**
+
+| image | before | after |
+|---|---|---|
+| DM09 | 9 s | 2.7 s |
+| DM28 | 39 s | 11.5 s |
+| AMtest EXT3 / EXT4 | 86 / 124 s | 24 / 41 s |
+| L2 + injected events, Bayes catalogue stage | 11.0 s | 6.5 s |
+
+**Whole pipeline, one image (native_pipeline):**
+
+| image | before | after these changes | with `-j 4` (parallel CCDs) |
+|---|---|---|---|
+| DM09 | 45 s | 17 s | 6.9 s |
+| DM28 | 177 s | 62 s | 21 s |
+
+run_CICERO on DM09: 29 s with `-j 1`, 12 s with `-j 4`.
+
+**Tried, not kept:**
+- EM early stopping: never triggers with thousands of clouds.
+- Compiled labelling of the blanks: no gain, because half of count_threshold is the random draws.
+- Exact shortcuts in the Bayes evidence kernel: < 4 %.
+- Threads over its sigma nodes: unbalanced, no gain.
+
+**Threshold reuse across images: studied, NOT applied (it changes results).**
+- Setup: count_threshold inputs of DM09 (3 images) and DM28 (6 images) x 4 CCDs. Fake rates measured on 2700 Mpix of
+  fresh blanks.
+- The original is noisy itself: changing only its seed changes 7.6 of 31 (DM09) and 91 of 1584 (DM28) few-electron
+  clusters.
+- The dark charge varies image to image (DM28: 0.09-1.1 e-/pix):
+  - one threshold per run ('pooled') or the first image's is unsafe: 13.7 fakes / Mpix on DM09;
+  - 'matched' grouping (median lam within 10 %) seldom groups, and saves ~10 %.
+- 20 instead of 50 blanks per image:
+  - clusters changed 6 (DM09) / 47 (DM28), within the seed noise;
+  - fake rate 0.059 / 0.106 per Mpix (original 0.113 / 0.104);
+  - count_threshold time -45 to -55 %.
+  - The only candidate, if a change of results is accepted.
+
 **2026-11-13: E1-E3 applied** after the check on real data (DM09 Image_5, Fe-55 DM28 Image_8, AMtest, single skip):
 same cluster counts and total energies in every file, DM09 and single skip identical, a few cluster energies on
 crowded CCDs moved by up to 9e-4 (relative); 10-45 % faster (docs/CICERO_plan_binned_crowded.md, section 0).

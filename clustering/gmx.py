@@ -51,7 +51,7 @@ PIX = 1.0 / 12.0
 PIX_EXACT = os.environ.get("AGMX_PIX_EXACT", "1") != "0"
 PIX_RHO = 0.5
 SHARP_FIT = 0.4           # single clouds with an exact-pixel EM width below this report it (moment below)
-from scipy.special import ndtr as _ndtr
+from scipy.special import ndtr as _ndtr, xlogy as _xlogy, gammaln as _gammaln
 
 
 def _pixvar_table(nd=26, ns=300):
@@ -367,10 +367,20 @@ try:
     import numba as _nb
 
     @_nb.njit(inline="always", cache=True)
-    def _pixg(prm, k, dy, dx, q):
-        if prm[k, 7] > 0.0:          # exact pixel integral (erf), 1/sqrt(2) folded into prm[k, 8:10]
+    def _erf_rows(prm, k, r, cy, cx, muy, mux, ey, ex):
+        # the exact pixel integral is separable (row factor x column factor): its erf differences are computed once per
+        # footprint row / column instead of per pixel (4 erf per pixel before; same expressions, identical values)
+        if prm[k, 7] > 0.0:          # 1/sqrt(2) folded into prm[k, 8:10]
             iy = prm[k, 8]; ix = prm[k, 9]
-            return prm[k, 10] * (math.erf((dy + 0.5) * iy) - math.erf((dy - 0.5) * iy)) * (math.erf((dx + 0.5) * ix) - math.erf((dx - 0.5) * ix))
+            for o in range(-r, r + 1):
+                dy = (cy + o) - muy[k]; dx = (cx + o) - mux[k]
+                ey[o + r] = math.erf((dy + 0.5) * iy) - math.erf((dy - 0.5) * iy)
+                ex[o + r] = math.erf((dx + 0.5) * ix) - math.erf((dx - 0.5) * ix)
+
+    @_nb.njit(inline="always", cache=True)
+    def _pixg(prm, k, ey, ex, jy, jx, q):
+        if prm[k, 7] > 0.0:          # exact pixel integral (erf), from the row / column tables of _erf_rows
+            return prm[k, 10] * ey[jy] * ex[jx]
         return prm[k, 3] * np.exp(-0.5 * q)
 
     @_nb.njit(cache=True, fastmath=False)
@@ -392,8 +402,10 @@ try:
                 prm[k, 7] = 1.0
                 prm[k, 8] = 1.0 / (np.sqrt(2.0) * np.sqrt(max(syy[k], 1e-4))); prm[k, 9] = 1.0 / (np.sqrt(2.0) * np.sqrt(max(sxx[k], 1e-4)))
                 prm[k, 10] = 0.25 * A[k]
+        ey = np.zeros(2 * int(rmax) + 1); ex = np.zeros(2 * int(rmax) + 1)
         for k in range(n):
             ia, ic, ib, nm, r, cy, cx = prm[k, 0], prm[k, 1], prm[k, 2], prm[k, 3], int(prm[k, 4]), int(prm[k, 5]), int(prm[k, 6])
+            _erf_rows(prm, k, r, cy, cx, muy, mux, ey, ex)
             for oy in range(-r, r + 1):
                 py = cy + oy
                 if py < 0 or py >= H: continue
@@ -406,9 +418,10 @@ try:
                     dx = px - mux[k]
                     q = ia * dy * dy + ic * dx * dx + 2 * ib * dy * dx
                     if q <= qmax or dy * dy + dx * dx <= r_min2:
-                        M[i] += _pixg(prm, k, dy, dx, q)
+                        M[i] += _pixg(prm, k, ey, ex, oy + r, ox + r, q)
         for k in range(n):
             ia, ic, ib, nm, r, cy, cx = prm[k, 0], prm[k, 1], prm[k, 2], prm[k, 3], int(prm[k, 4]), int(prm[k, 5]), int(prm[k, 6])
+            _erf_rows(prm, k, r, cy, cx, muy, mux, ey, ex)
             w0 = 0.0; s1y = 0.0; s1x = 0.0; s2y = 0.0; s2x = 0.0; s2xy = 0.0
             for oy in range(-r, r + 1):
                 py = cy + oy
@@ -422,7 +435,7 @@ try:
                     dx = px - mux[k]
                     q = ia * dy * dy + ic * dx * dx + 2 * ib * dy * dx
                     if q <= qmax or dy * dy + dx * dx <= r_min2:
-                        g = _pixg(prm, k, dy, dx, q)
+                        g = _pixg(prm, k, ey, ex, oy + r, ox + r, q)
                         wr = g / (M[i] + epsf[i]) * Rpf[i]
                         w0 += wr; s1y += wr * dy; s1x += wr * dx; s2y += wr * dy * dy; s2x += wr * dx * dx; s2xy += wr * dy * dx
             Wk[k] = w0; Sy[k] = s1y; Sx[k] = s1x; Syy[k] = s2y; Sxx[k] = s2x; Sxy[k] = s2xy
@@ -463,11 +476,154 @@ try:
             mix = Mix(A, mu, S).keep(ok)
         return mix
 
+    # The whole EM loop compiled (pass + M-step + exact-pixel table inversion + step limit + dropping empty clouds), the
+    # same operations as em_numba() in the same order: identical results, no Python work per iteration (crowded CCDs run
+    # ~20000 small EMs in the island arbitration and the topology split, where that overhead dominated). The table
+    # inversions use exact_numba.interp, which reproduces numpy.interp bit for bit (FMA as numpy is compiled with);
+    # when it cannot (exact_numba.INTERP_FMA None) em_numba() is used.
+    try:
+        import exact_numba as XN
+    except Exception:                   # (llvmlite intrinsic not available): the per-iteration version stays
+        XN = None
+
+    @_nb.njit(cache=True)
+    def _em_loop(A, muy, mux, syy, sxx, sxy, Rpf, epsf, validf, H, W, n_iter, s_min2, s_max2, fix_shape, iso, exact, rho_max,
+                 pv_s2, pv_V, pm_d, pm_s2, pm_M, fused):
+        PIX_ = 1.0 / 12.0
+        nd = pv_V.shape[0]
+        for it in range(n_iter):
+            n = A.size
+            if n == 0:
+                break
+            Wk, Sy, Sx, Syy, Sxx, Sxy = _em_pass(A, muy, mux, syy, sxx, sxy, Rpf, epsf, validf, H, W, 16.0, 16.0, 4.0, exact, rho_max)
+            nA = np.empty(n); ny = np.empty(n); nx = np.empty(n); n0 = np.empty(n); n1 = np.empty(n); n2 = np.empty(n)
+            for k in range(n):
+                Wd = max(Wk[k], 1e-12)
+                my = Sy[k] / Wd; mx = Sx[k] / Wd
+                uy = muy[k] + my; ux = mux[k] + mx
+                if not fix_shape:
+                    a = Syy[k] / Wd - my * my - PIX_
+                    c = Sxx[k] / Wd - mx * mx - PIX_
+                    b = Sxy[k] / Wd - my * mx
+                    if exact and abs(sxy[k] / np.sqrt(max(syy[k] * sxx[k], 1e-12))) < rho_max:
+                        # _exact_mstep: pix_s2_from_var (table row of the OLD centre's offset), then pix_mu_from_mean
+                        r = min(max(int(np.rint(abs(muy[k] - np.rint(muy[k])) / 0.5 * (nd - 1))), 0), nd - 1)
+                        a = XN.interp(a + PIX_, pv_V[r], pv_s2, pv_s2[0], pv_s2[pv_s2.size - 1], fused)
+                        r = min(max(int(np.rint(abs(mux[k] - np.rint(mux[k])) / 0.5 * (nd - 1))), 0), nd - 1)
+                        c = XN.interp(c + PIX_, pv_V[r], pv_s2, pv_s2[0], pv_s2[pv_s2.size - 1], fused)
+                        for ax in range(2):
+                            m_abs = uy if ax == 0 else ux
+                            s2 = min(max(a if ax == 0 else c, s_min2), s_max2)
+                            cc = np.rint(m_abs)
+                            i = min(max(np.searchsorted(pm_s2, s2), 0), pm_s2.size - 1)
+                            v = cc + XN.interp(m_abs - cc, pm_M[i], pm_d, pm_d[0], pm_d[pm_d.size - 1], fused)
+                            if ax == 0:
+                                uy = v
+                            else:
+                                ux = v
+                    if iso:
+                        a = 0.5 * (a + c); c = a; b = 0.0
+                    a = min(max(a, s_min2), s_max2); c = min(max(c, s_min2), s_max2)
+                    lim = 0.95 * np.sqrt(a * c)
+                    b = min(max(b, -lim), lim)
+                else:
+                    a = syy[k]; c = sxx[k]; b = sxy[k]
+                sty = uy - muy[k]; stx = ux - mux[k]          # a cloud moves at most 1.5 px per iteration
+                h = np.hypot(sty, stx)
+                if h > 1.5:
+                    uy = muy[k] + sty * (1.5 / h); ux = mux[k] + stx * (1.5 / h)
+                nA[k] = Wk[k]; ny[k] = uy; nx[k] = ux; n0[k] = a; n1[k] = c; n2[k] = b
+            ok = Wk > 1e-3
+            A = nA[ok]; muy = ny[ok]; mux = nx[ok]; syy = n0[ok]; sxx = n1[ok]; sxy = n2[ok]
+        return A, muy, mux, syy, sxx, sxy
+
+    def em_loop(mix, Rp, eps, valid, n_iter=30, s_min2=0.02, s_max2=25.0, fix_shape=False, iso=False):
+        global _PV, _PM
+        if _PV is None:
+            _PV = _pixvar_table()
+        if _PM is None:
+            _PM = _pixmean_table()
+        H, W = Rp.shape
+        c = np.ascontiguousarray
+        A, uy, ux, a, cc, b = _em_loop(c(mix.A, float), c(mix.mu[:, 0]), c(mix.mu[:, 1]), c(mix.S[:, 0]), c(mix.S[:, 1]), c(mix.S[:, 2]),
+                                       c(Rp.ravel(), float), c(eps.ravel(), float), c(valid.ravel()), H, W, int(n_iter),
+                                       float(s_min2), float(s_max2), bool(fix_shape), bool(iso), bool(PIX_EXACT), PIX_RHO,
+                                       _PV[1], c(_PV[2]), _PM[0], _PM[1], c(_PM[2]), bool(XN.INTERP_FMA))
+        return Mix(A, np.c_[uy, ux], np.c_[a, cc, b])
+
+    # evaluate() compiled: the same sparse entries in the same order (radius groups ascending, clouds in index order,
+    # footprint row by row), so every later bincount sums in the same order; the exact pixel integrals use
+    # exact_numba.ndtr (= scipy.special.ndtr bit for bit; exact_numba.NDTR_FMA None -> the numpy evaluate stays)
+    @_nb.njit(cache=True)
+    def _ev_walk(fused, fill, order, rad, A, muy, mux, syy, sxx, ia, ic, ib, nrm, isx, validf, H, W, qmax, r_min2, I, K, G, DY, DX):
+        m = 0
+        for kk in range(order.size):
+            k = order[kk]; r = rad[k]
+            cy = int(np.rint(muy[k])); cx = int(np.rint(mux[k]))
+            sy = np.sqrt(max(syy[k], 1e-4)); sx = np.sqrt(max(sxx[k], 1e-4))
+            for oy in range(-r, r + 1):
+                py = cy + oy
+                for ox in range(-r, r + 1):
+                    px = cx + ox
+                    if py < 0 or py >= H or px < 0 or px >= W:
+                        continue
+                    if not validf[py * W + px]:
+                        continue
+                    dy = py - muy[k]; dx = px - mux[k]
+                    q = ia[k] * dy * dy + ic[k] * dx * dx + 2 * ib[k] * dy * dx
+                    if not (q <= qmax or dy * dy + dx * dx <= r_min2):
+                        continue
+                    if fill:
+                        if isx[k]:
+                            g = A[k] * (XN.ndtr((dy + 0.5) / sy, fused) - XN.ndtr((dy - 0.5) / sy, fused)) * \
+                                (XN.ndtr((dx + 0.5) / sx, fused) - XN.ndtr((dx - 0.5) / sx, fused))
+                        else:
+                            g = nrm[k] * np.exp(-0.5 * q)
+                        I[m] = py * W + px; K[m] = k; G[m] = g; DY[m] = dy; DX[m] = dx
+                    m += 1
+        return m
+
+    @_nb.njit(cache=True)
+    def _evaluate_nb(A, muy, mux, syy, sxx, sxy, validf, H, W, rmax, qmax, r_min2, exact, rho_max, fused):
+        n = A.size
+        PIX_ = 1.0 / 12.0
+        rad = np.empty(n, np.int64); ia = np.empty(n); ic = np.empty(n); ib = np.empty(n); nrm = np.empty(n)
+        isx = np.zeros(n, np.bool_)
+        for k in range(n):
+            a = syy[k] + PIX_; c = sxx[k] + PIX_; b = sxy[k]
+            tr = 0.5 * (a + c); dd = np.sqrt(max(0.25 * (a - c) ** 2 + b * b, 0.0))
+            rad[k] = int(min(max(np.ceil(np.sqrt(qmax * (tr + dd)) + 0.5), 2.0), rmax))
+            det = max(a * c - b * b, 1e-6)
+            ia[k] = c / det; ic[k] = a / det; ib[k] = -b / det
+            nrm[k] = A[k] / (2 * np.pi * np.sqrt(det))
+            isx[k] = exact and abs(sxy[k] / np.sqrt(max(syy[k] * sxx[k], 1e-12))) < rho_max
+        order = np.argsort(rad, kind="mergesort")
+        z = np.zeros(0, np.int64); zf = np.zeros(0)
+        cnt = _ev_walk(fused, False, order, rad, A, muy, mux, syy, sxx, ia, ic, ib, nrm, isx, validf, H, W, qmax, r_min2, z, z, zf, zf, zf)
+        I = np.empty(cnt, np.int64); K = np.empty(cnt, np.int64); G = np.empty(cnt); DY = np.empty(cnt); DX = np.empty(cnt)
+        _ev_walk(fused, True, order, rad, A, muy, mux, syy, sxx, ia, ic, ib, nrm, isx, validf, H, W, qmax, r_min2, I, K, G, DY, DX)
+        return I, K, G, DY, DX
+
+    _evaluate_py = evaluate
+
+    def evaluate(mix, shape, valid, rmax=16, qmax=16.0, r_min2=4.0):
+        """evaluate: the compiled version when EM_NUMBA and exact_numba reproduces scipy's ndtr, else the numpy one
+        (identical results)"""
+        if not (EM_NUMBA and XN is not None and XN.NDTR_FMA is not None) or len(mix) == 0:
+            return _evaluate_py(mix, shape, valid, rmax, qmax, r_min2)
+        H, W = shape
+        c = np.ascontiguousarray
+        return _evaluate_nb(c(mix.A, float), c(mix.mu[:, 0]), c(mix.mu[:, 1]), c(mix.S[:, 0]), c(mix.S[:, 1]), c(mix.S[:, 2]),
+                            c(valid.ravel()), H, W, int(rmax), float(qmax), float(r_min2), bool(PIX_EXACT), PIX_RHO, bool(XN.NDTR_FMA))
+
     _em_python = em
 
     def em(mix, Rp, eps, valid, n_iter=30, s_min2=0.02, s_max2=25.0, fix_shape=False, iso=False):
-        """EM: the compiled version when EM_NUMBA (default), else the numpy one (identical results)"""
+        """EM: the compiled loop when EM_NUMBA (default; the per-iteration version if exact_numba cannot reproduce
+        numpy.interp), else the numpy one (identical results)"""
         if EM_NUMBA:
+            if XN is not None and XN.INTERP_FMA is not None:
+                return em_loop(mix, Rp, eps, valid, n_iter, s_min2, s_max2, fix_shape, iso)
             return em_numba(mix, Rp, eps, valid, n_iter, s_min2, s_max2, fix_shape, iso)
         return _em_python(mix, Rp, eps, valid, n_iter, s_min2, s_max2, fix_shape, iso)
 except ImportError:                     # numba not installed: em() stays the numpy version
@@ -664,13 +820,14 @@ def general_cluster(Q, valid, bg=None, scales=(0.5, 1.0, 1.5, 2.5), nsig=5.0, ns
                     r_merge=0.5, w_ratio=1.6, hotcol=True, p_count=1e-5, count_E_max=100, grow=3, return_info=False,
                     count_mode="pix", count_fakes=0.08,
                     residual_pass=True, eps_k=1.0, arbitrate=True, link_alpha=0.01, island_max=4000, bic_margin=None, f_sat=0.01, seed_mode="scalespace",
-                    sat_e_max=1.0, ped_ring=(5.0, 8.0), ped_q=25, return_pixels=False, split_crossings=False, hints=None, mix0=None, fixed=None, post_lab=None):
+                    sat_e_max=1.0, ped_ring=(5.0, 8.0), ped_q=25, return_pixels=False, split_crossings=False, hints=None, mix0=None, fixed=None, post_lab=None, mix_only=False):
     # crowded mode (crowded.py, set by adaptive.adaptive_cluster): split_crossings splits clusters holding two straight
     # lines crossing as an X (after the merge graph and after the island arbitration); hints = straight-track axes
     # (crowded.find_hints): the clouds on each axis become one cluster (cls 'muon', 'straight_track': True).
     # Crowded shapes (crowded.shape_cluster): mix0 = clouds already fitted (stages 1-2 skipped), fixed = image of the muon
     # line components (part of the model in every responsibility: the clouds keep only what the lines do not explain;
-    # the clusters do not grow into the lines' footprint), post_lab(mix, lab) = topology split of the cloud labels
+    # the clusters do not grow into the lines' footprint), post_lab(mix, lab) = topology split of the cloud labels;
+    # mix_only: stop after stage 2 and return ([], info with 'mix') - shape_cluster's first pass needs only the clouds
     bg = get_bg(Q, valid, bg)
     H, W = Q.shape
     info = {}
@@ -738,6 +895,9 @@ def general_cluster(Q, valid, bg=None, scales=(0.5, 1.0, 1.5, 2.5), nsig=5.0, ns
             mix = mix.keep(z > sig_min)
             mix = em(mix, Rp, eps, valid, 5)
     info["n_clouds"] = len(mix)
+    if mix_only:                 # only the fitted clouds are wanted (crowded_shapes.shape_cluster's first pass)
+        info["mix"] = mix
+        return ([], info) if return_info else []
     # 3. merge
     lab = merge_graph(mix, r_merge=r_merge, w_ratio=w_ratio)
     hinted = None
@@ -1057,20 +1217,39 @@ def pix_null_logp(n, lam, s):
     under 'dark charge + read noise only' (n >= 0 integers; arrays of one shape)"""
     n = np.asarray(n, float); lam = np.maximum(np.asarray(lam, float), 1e-9); s = np.maximum(np.asarray(s, float), 1e-3)
     tot = np.zeros(n.shape)
+    # the formulas of stats.poisson.pmf and stats.norm.cdf without the distribution objects (identical values, ~3x
+    # faster); n is an integer, so the read-noise terms (n -/+ 0.5 - k) / s = (-/+0.5 - d) / s depend on d and s only
+    cdf = {h: _ndtr(h / s) for h in (-3.5, -2.5, -1.5, -0.5, 0.5, 1.5, 2.5, 3.5)}
     for d in range(-3, 4):
-        k = n + d
-        pk = np.where(k >= 0, stats.poisson.pmf(np.maximum(k, 0), lam), 0.0)
-        tot += pk * (stats.norm.cdf((n + 0.5 - k) / s) - stats.norm.cdf((n - 0.5 - k) / s))
+        k = np.maximum(n + d, 0)
+        pk = np.where(n + d >= 0, np.exp(_xlogy(k, lam) - _gammaln(k + 1) - lam), 0.0)
+        tot += pk * (cdf[0.5 - d] - cdf[-0.5 - d])
     return np.log(np.maximum(tot, 1e-300))
+
+
+def null_logp_table(lam, s, N=4):
+    """(N, size) table of pix_null_logp(j, lam, s) for j = 1..N (identical values): the Poisson terms of k = 0..N+3
+    and the read-noise terms are shared by all j instead of recomputed per j"""
+    lam = np.maximum(np.asarray(lam, float), 1e-9); s = np.maximum(np.asarray(s, float), 1e-3)
+    cdf = {h: _ndtr(h / s) for h in (-3.5, -2.5, -1.5, -0.5, 0.5, 1.5, 2.5, 3.5)}
+    pk = [np.exp(_xlogy(float(k), lam) - _gammaln(float(k) + 1) - lam) for k in range(N + 4)]
+    out = np.empty((N, lam.size))
+    for j in range(1, N + 1):
+        tot = np.zeros(lam.shape)
+        for d in range(-3, 4):          # k = j + d < 0 adds 0 x (...), as the where() in pix_null_logp
+            tot += (pk[j + d] if j + d >= 0 else 0.0) * (cdf[0.5 - d] - cdf[-0.5 - d])
+        out[j - 1] = np.log(np.maximum(tot, 1e-300))
+    return out
 
 
 COUNT_LINK = 1      # px: counted electrons within this distance form one group (1 = touching; 2 was tested: worse, it links unrelated dark electrons)
 
 
-def _group_stats(nn, valid, lam, s, covered=None, m_max=9, link=None):
+def _group_stats(nn, valid, lam, s, covered=None, m_max=9, link=None, tab=None):
     """groups of 8-connected pixels with >= 1 counted e- (nn: rounded counts): label image, group labels kept
     (<= m_max pixels, not touching `covered`) and their statistic T = -sum ln P(n_i | lam_i, s_i) - ln N_shapes(m)
-    (the null probability of the observed counts times the number of shapes the group could have)"""
+    (the null probability of the observed counts times the number of shapes the group could have).
+    tab: optional (N, H*W) table of pix_null_logp(j, lam, s) for j = 1..N (count_threshold): looked up, not recomputed"""
     link = COUNT_LINK if link is None else link
     occ = nn >= 1
     if link > 1:
@@ -1087,7 +1266,16 @@ def _group_stats(nn, valid, lam, s, covered=None, m_max=9, link=None):
     m = np.bincount(lf, minlength=k + 1)[1:]
     pos = nn >= 1
     lpm = np.zeros(nn.shape)
-    lpm[pos] = pix_null_logp(nn[pos], lam[pos], s[pos])
+    if tab is None:
+        lpm[pos] = pix_null_logp(nn[pos], lam[pos], s[pos])
+    else:
+        ip = np.flatnonzero(pos); nv = nn.ravel()[ip].astype(int)
+        hi = nv > tab.shape[0]
+        v = np.empty(ip.size)
+        v[~hi] = tab[nv[~hi] - 1, ip[~hi]]
+        if hi.any():
+            v[hi] = pix_null_logp(nv[hi].astype(float), lam.ravel()[ip[hi]], s.ravel()[ip[hi]])
+        lpm.ravel()[ip] = v
     T = -np.bincount(lf, lpm.ravel(), k + 1)[1:] - np.log(POLYPLETS[np.minimum(m, 9)])
     keep = (m >= 1) & (m <= m_max)
     if covered is not None:
@@ -1111,10 +1299,14 @@ def count_threshold(valid, lam, s, fakes_per_mpix, seed=12345, n_min=10, n_max=5
     t_an = float(np.log(npix / F))
     nb = int(np.clip(np.ceil(5.0 / F), n_min, n_max))
     rng = np.random.default_rng(seed)
+    # lam and s are the same in every blank: the pixels' null log-probabilities of 1-4 counted e- are computed once
+    # and looked up (identical values; the blanks' pixel-likelihood was ~75 % of A_GMX's time on unbinned CCDs)
+    lf, sf = lam.ravel(), s.ravel()
+    tab = null_logp_table(lf, sf, 4)
     Ts = []
     for _ in range(nb):
         q = np.where(valid, np.round(rng.poisson(lam) + rng.normal(0.0, 1.0, lam.shape) * s), 0).clip(0)
-        Ts.append(_group_stats(q, valid, lam, s)[2])
+        Ts.append(_group_stats(q, valid, lam, s, tab=tab)[2])
     Ts = np.sort(np.concatenate(Ts))[::-1]
     n_exceed = int(np.floor(F * nb))
     t_emp = float(Ts[n_exceed]) if Ts.size > n_exceed else -np.inf

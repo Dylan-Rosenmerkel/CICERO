@@ -115,7 +115,8 @@ FEWE = os.environ.get("AGMX_FEWE", "off")    # Bayesian few-electron finder swit
 
 def adaptive_cluster(Q, valid, bg=None, sigma=None, sigma_crowd=None, occ_thr=0.3, box=31, margin=8, excess_ratio=3.0,
                      return_info=False, engine="mhc", return_pixels=False, noise_max=1.0, crowded=None, crowd_fill=None, crowded_shapes=None,
-                     fewe=None, fewe_lam=None, fewe_RN=None, fewe_threshold=None, fewe_nm=None, binning=(1, 1), **kw):
+                     fewe=None, fewe_lam=None, fewe_RN=None, fewe_threshold=None, fewe_nm=None, fewe_cache=None, binning=(1, 1),
+                     **kw):
     """engine='mhc' : unmodelled -> hysteresis; else per region crowded -> hysteresis, sparse -> MHC.
     engine='gmx' : unmodelled -> hysteresis; else GMX on the whole image (GMX shares charge by model responsibility,
                    so it needs no crowded / sparse split; occupancy is still reported per cluster). A_GMX.
@@ -139,7 +140,8 @@ def adaptive_cluster(Q, valid, bg=None, sigma=None, sigma_crowd=None, occ_thr=0.
              sigma_post); kept clusters get finder 'agmx'. Crowded mode and 'unmodelled' images stay A_GMX. fewe_lam /
              fewe_RN / fewe_threshold / fewe_nm: the run-pooled dark-charge map of this image, event rates, P(event) cut
              and noise model (agmx_switch.prepare_run(..., full=True): lam_maps[k], R_N, threshold, nm); without them
-             single-image estimates and this image's own fake budget are used (conservative). info: fewe (decision record)
+             single-image estimates and this image's own fake budget are used (conservative). info: fewe (decision record).
+             fewe_cache: prepare_run(..., full=True)['nb_caches'][k] (the pooled pass's neighbourhood evidences; same results)
     binning: on-chip binning (rows, columns) of the image: the Bayesian finder's event model (diffusion width per
              axis in bins, linking radius, halo) follows it.
     Each cluster: E [keV], y, x, sxy, cls, regime ('sparse' / 'crowded' / 'unmodelled'), occ; with engine 'gmx'
@@ -262,7 +264,7 @@ def adaptive_cluster(Q, valid, bg=None, sigma=None, sigma_crowd=None, occ_thr=0.
             import agmx_switch as SW
             SW.BINNING = (int(binning[0]), int(binning[1]))
             out, info = SW.apply(Q, valid, out, info, AM.E_PER_E, fmode, fewe_lam, fewe_RN, return_pixels, fewe_threshold,
-                                 fewe_nm)
+                                 fewe_nm, nb_cache=fewe_cache)
             if not return_pixels:
                 for c in out: c.pop("_pix", None)
         return (out, info) if return_info else out

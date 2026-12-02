@@ -168,7 +168,7 @@ def _init_lam(nb, pixtab, valid, a0=0.5, lam_prior=1e-5):
 
 def process_group(images, prior, gain=1.0, nm_pooled=False, R_fixed=None, n_shuffle=0, seed=0, fit_hotpix=True,
                   noise_info=None, col=True, noise="mix", point_defects=False, mask_cols=(), hot_rows=False,
-                  blink=False, nm_fixed=None, lam_fixed=None):
+                  blink=False, nm_fixed=None, lam_fixed=None, keep_nb_cache=False):
     """images: list of (Y, valid) of equal shape. Returns dict(nbs, pixtabs, noise, bg, R_N, lam_maps, times, null).
     Options (defaults = the original behaviour):
       noise          'mix' (negative-side scale mixture) | 'empirical' | 'empirical_sym' | 'empirical_asym' (fit_noise)
@@ -177,7 +177,9 @@ def process_group(images, prior, gain=1.0, nm_pooled=False, R_fixed=None, n_shuf
       mask_cols      columns always masked (e.g. (0,): first-read artefact column)
       hot_rows, blink  background.fit components (hot rows; blinking pixels -> masked in pass 2, out['veto'])
       nm_fixed       a given noise model (e.g. run-level or the true one) instead of fitting
-      lam_fixed      given dark-charge maps (list per image, or a scalar / map for all) instead of the pooled fit"""
+      lam_fixed      given dark-charge maps (list per image, or a scalar / map for all) instead of the pooled fit
+      keep_nb_cache  out['nb_caches']: per image the neighbourhood evidences of pass 2 (finder.NB_CACHE), which the
+                     image's final catalogue with the same dark-charge map repeats (agmx_switch.prepare_run / apply)"""
     t_noise = []
     NS = []
     images = [(Y, np.array(v, bool)) for Y, v in images]
@@ -231,18 +233,25 @@ def process_group(images, prior, gain=1.0, nm_pooled=False, R_fixed=None, n_shuf
     for r_, c_ in bgres.get("veto", []):
         veto[r_, c_] = True
     # pass 2
-    nbs2, pts2 = [], []
+    nbs2, pts2, caches = [], [], []
     for k, (n, (Y, valid)) in enumerate(zip(NS, images)):
         t0 = time.perf_counter()
         if veto.any():
             n["cand"] = n["cand"] & ~veto
-        nb, pt = FD.analyse_image(n["v"], n["kap"], n["nm"], valid, lam_maps[k], prior, cand=n["cand"])
+        if keep_nb_cache:
+            FD.NB_CACHE = {}
+        try:
+            nb, pt = FD.analyse_image(n["v"], n["kap"], n["nm"], valid, lam_maps[k], prior, cand=n["cand"])
+        finally:
+            if keep_nb_cache:
+                caches.append(FD.NB_CACHE); FD.NB_CACHE = None
         nbs2.append(nb); pts2.append(pt); t_find[k] += time.perf_counter() - t0
     R_N, R_pt = rates(nbs2)
     for nb in nbs2:
         FD.posterior(nb, R_N, R_pt=R_pt)
     out = dict(nbs=nbs2, pixtabs=pts2, noise=NS, bg=bgres, R_N=R_N, lam_maps=lam_maps, area=area,
-               t_noise=t_noise, t_find=t_find, t_bg=t_bg, null=[], R_pt=R_pt, veto=veto, pt_info=pt_info)
+               t_noise=t_noise, t_find=t_find, t_bg=t_bg, null=[], R_pt=R_pt, veto=veto, pt_info=pt_info,
+               nb_caches=caches if keep_nb_cache else None)
     # off-image coincidence null
     rng = np.random.default_rng(seed)
     T = len(images)

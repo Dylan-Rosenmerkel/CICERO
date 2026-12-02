@@ -27,6 +27,7 @@ bipartitions of C (cuts of the single-linkage tree; events in the same pixels ar
 1-e- events are identical to a dark electron (same pixel likelihood, same spatial distribution): they are part of
 lam, not of the event model (N >= 2).
 """
+import hashlib
 import math
 import numpy as np
 from scipy import special, stats
@@ -208,9 +209,35 @@ def group(rows, cols, r_link):
     return connected_components(g, directed=False)[1]
 
 
+# results of nbhd_logJ by a hash of ALL its inputs (None: off). The run-pooled mode evaluates every neighbourhood of an
+# image in agmx_switch.prepare_run (process_group pass 2, front end) and again, with the same dark-charge map, in the
+# image's worker (agmx_switch.apply): prepare_run records pass 2's results per image, the worker starts from them.
+# A neighbourhood whose inputs differ in any bit (e.g. the g(n)-corrected image) is a miss and is computed.
+NB_CACHE = None
+
+
+def _nb_key(rr, cc, LG, Kn, nodes, wsig, binning):
+    h = hashlib.sha1(repr((int(Kn), tuple(int(b) for b in binning))).encode())
+    for a in (rr, cc, LG, nodes, wsig):
+        a = np.ascontiguousarray(a)
+        h.update(repr((a.dtype.str, a.shape)).encode()); h.update(a.tobytes())
+    return h.digest()
+
+
 def nbhd_logJ(rr, cc, LG, Kn, nodes, wsig, binning=(1, 1)):
     """log J(N, sigma) of one event in the candidate set (rr, cc) with background-convolved log g (k, >= Kn+1).
-    Returns logJ (Kn+1, ns), ybar, xbar arrays (Kn+1, ns)."""
+    Returns logJ (Kn+1, ns), ybar, xbar arrays (Kn+1, ns). With NB_CACHE a dict: looked up / recorded there."""
+    if NB_CACHE is not None:
+        key = _nb_key(rr, cc, LG, Kn, nodes, wsig, binning)
+        r = NB_CACHE.get(key)
+        if r is None:
+            r = _nbhd_logJ(rr, cc, LG, Kn, nodes, wsig, binning)
+            NB_CACHE[key] = r
+        return tuple(x.copy() for x in r)
+    return _nbhd_logJ(rr, cc, LG, Kn, nodes, wsig, binning)
+
+
+def _nbhd_logJ(rr, cc, LG, Kn, nodes, wsig, binning=(1, 1)):
     lg = LG[:, :Kn + 1]
     M = lg.max(1)
     A = np.exp(lg - M[:, None])

@@ -411,7 +411,8 @@ def build_parser(full=False):
     ap.add_argument("-o", "--parent", metavar="DIR", default=".",
                     help="folder in which CICERO_<run name> is made (default: current folder)")
     ap.add_argument("-j", "--jobs", metavar="N", type=int, default=min(2, os.cpu_count() or 1),
-                    help="images processed at the same time, one process each (default 2)")
+                    help="working processes (default 2): images processed at the same time, one process each; with "
+                         "fewer images than N, the CCDs of each image are shared out over the spare processes")
     ap.add_argument("--overwrite", action="store_true", help="replace an existing CICERO_<run name> folder")
     g = ap.add_argument_group("campaign (data arriving packet by packet)")
     g.add_argument("--campaign", metavar="DIR", default=None,
@@ -894,6 +895,10 @@ def process(run, NP, tasks, records=True):
     if not tasks:
         return done
     fn = W.image_job if records else NP._job
+    if run.args.jobs > len(tasks):
+        # spare processes: the CCDs of each image in parallel (process_image ccd_jobs; same output), so that -j stays
+        # the number of working processes
+        tasks = [(t[0], t[1], dict(t[2], ccd_jobs=run.args.jobs // len(tasks))) + tuple(t[3:]) for t in tasks]
     with cf.ProcessPoolExecutor(max_workers=max(1, min(run.args.jobs, len(tasks))), mp_context=get_context("spawn")) as ex:
         futs = {ex.submit(fn, t if records else t[:3]): t[0] for t in tasks}
         for fut in cf.as_completed(futs):
