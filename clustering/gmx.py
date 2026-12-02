@@ -1289,15 +1289,24 @@ BINNING = (1, 1)   # on-chip binning (rows, columns) of the image: set by adapti
                    # Mpix of UNBINNED area (a bin covers BINNING[0] x BINNING[1] pixels of the CCD)
 
 
-def count_threshold(valid, lam, s, fakes_per_mpix, seed=12345, n_min=10, n_max=50):
+def count_threshold(valid, lam, s, fakes_per_mpix, seed=12345, n_min=10, n_max=50, n_fast=20):
     """threshold on T for `fakes_per_mpix` false groups per Mpix of active area: the value exceeded by F groups per
     image in blank images simulated from this image's own background (Poisson(lam) + N(0, s) per pixel; fixed seed,
     so reproducible); the analytic value ln(N_pix / F) (one trial per pixel) only when the simulated blanks have too
-    few groups to measure it. Returns (threshold, analytic, simulated)."""
+    few groups to measure it. Returns (threshold, analytic, simulated).
+    Number of blanks: ceil(5 / F) within [n_min, n_max], and at most max(n_fast, ceil(1 / F)) (2026-12-02): large
+    images (F >= 1 / n_fast) use n_fast blanks, still >= 1 expected fake in them, so the threshold stays a quantile
+    of the blanks; small images (F < 1 / n_fast, where the threshold is the blanks' maximum and fewer blanks would
+    let more fakes through) keep n_max. Validated against 50 blanks on fresh blanks (docs/CICERO_efficiency_notes.md):
+    DM09 0.104 -> 0.119, DM28 0.097 -> 0.095 fakes / Mpix (within the Poisson noise), few-electron clusters changed
+    2 / 31 and 47 / 1584 (a change of seed alone: 6.3 and 84), L2 100 x 500 unchanged; ~2x faster on large images.
+    n_fast=None: the earlier ceil(5 / F) within [n_min, n_max]."""
     npix = float(valid.sum())
     F = max(fakes_per_mpix * npix * BINNING[0] * BINNING[1] / 1e6, 1e-6)   # expected false groups in this image
     t_an = float(np.log(npix / F))
     nb = int(np.clip(np.ceil(5.0 / F), n_min, n_max))
+    if n_fast:
+        nb = min(nb, max(int(n_fast), int(np.ceil(1.0 / F))))
     rng = np.random.default_rng(seed)
     # lam and s are the same in every blank: the pixels' null log-probabilities of 1-4 counted e- are computed once
     # and looked up (identical values; the blanks' pixel-likelihood was ~75 % of A_GMX's time on unbinned CCDs)

@@ -72,7 +72,24 @@ run_CICERO on DM09: 29 s with `-j 1`, 12 s with `-j 4`.
   - clusters changed 6 (DM09) / 47 (DM28), within the seed noise;
   - fake rate 0.059 / 0.106 per Mpix (original 0.113 / 0.104);
   - count_threshold time -45 to -55 %.
-  - The only candidate, if a change of results is accepted.
+  - But on small unbinned images (L2 100 x 500: F = 0.004 fakes per image, the threshold is the blanks' maximum) the
+    fake rate went 0.33 -> 0.72 per Mpix. So a flat 20 was rejected.
+
+**Applied (2026-12-02, changes results within the noise): `count_threshold(n_fast=20)`.**
+- Rule: blanks = min(ceil(5 / F) within [10, 50], max(20, ceil(1 / F))). Large images use about 20 blanks and keep
+  >= 1 expected fake in them; small images keep 50 and binned images keep 10, so their thresholds are unchanged.
+- `n_fast=None` gives the earlier thresholds.
+- Validated against 50 blanks on fresh blanks (2700 Mpix):
+
+| data | blanks | fakes / Mpix | few-electron clusters changed (a seed change alone) |
+|---|---|---|---|
+| DM09, 12 CCD-images | 50 -> 21 | 0.104 -> 0.119 (75 -> 86 fakes, ~1.2 sigma) | 2 of 31 (6.3) |
+| DM28, 24 CCD-images | 38 -> 20 | 0.097 -> 0.095 | 47 of 1584 (84) |
+| L2 103, 32 CCD-images | 50 -> 50 | unchanged | 0 |
+
+- A_GMX per CCD: DM09 2.7 -> 2.0 s, DM28 11.5 -> 11.0 s.
+- Side finding (not changed): on small unbinned images the threshold is the maximum of the blanks, so the original
+  is ~4x over its fake budget there (0.33 / Mpix against 0.08).
 
 **2026-11-13: E1-E3 applied** after the check on real data (DM09 Image_5, Fe-55 DM28 Image_8, AMtest, single skip):
 same cluster counts and total energies in every file, DM09 and single skip identical, a few cluster energies on
