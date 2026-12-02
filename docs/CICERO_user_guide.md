@@ -152,14 +152,35 @@ run_CICERO series.txt --phase 2 --campaign ~/comm/LSM2026
 run_CICERO day1_retest.txt --phase 1 --dataset retest --campaign ~/comm/LSM2026     # a module measured again
 ```
 
+- **INPUT can be a data folder** (searched with its subfolders), a `.txt` list of files and folders, or one file.
+  The run lists what it took and what it left out, and why: DAQ binaries of averaged images, `bcfiles/`, plots,
+  logs, earlier results. `--dry-run` shows this, and what is new, without processing.
 - **Only new inputs are processed** (new path, or the file changed). Their results are kept in `DIR/records/`, and
   every page is made again from everything the campaign holds.
+- **The phase belongs to the data:** each input keeps the phase it was last given with. Giving it again with another
+  `--phase` moves it (e.g. a trace into Phase 2), without fitting it again.
+- **Without `--phase`:**
+  - no options are switched on;
+  - new images go to **Other**;
+  - new traces go to Phase 1;
+  - inputs already in the campaign keep their phase.
+- **Taking data out:** `--remove TARGET ...` (a file, a folder, a `.txt` list, a pattern) lists the matching inputs.
+  - With `--yes`, it deletes their results (records, cluster files, plots, pages, L0 / L1 products) and makes the
+    pages again.
+  - The defect-map groups they were in are made again from their other images.
+  - The data files are never touched.
+  - Removed inputs stay out when their folder is given again; `--restore` takes them back.
+- **Extra analyses:** `--analysis FILE.py [--phase N]`. The script defines `analyse(inputs, out_dir)` (format in
+  `commissioning/analyses.py`, example in `analyses/example_noise_vs_time.py`).
+  - The campaign keeps a copy and runs it again whenever its phase gets data.
+  - Its results show on the phase page and the Studies tab.
+  - `--drop-analysis NAME` takes it out.
 - **Each `--phase N` switches on that phase's options:**
   - every phase: A_GMX clusters, g(n)-corrected cluster files, the Fe-55 composite, defect maps;
   - Phase 1 adds `--tracks --correlated-noise --skip-variance --scan auto`;
   - Phase 2 adds `--dc-series --scan time`;
   - Phase 3 adds `--scan auto --tracks`.
-  Options you type win. The images of a run land on that phase's pages; traces and PSD traces always land on Phase 1.
+  Options you type win.
 - **Without `--campaign`, a run stands alone:** a fresh folder with only its inputs.
 - **Several data sets per module** (`--dataset NAME`: a second packet, a second cooldown, ...): each data set gets its
   own reports; the newest gives the CCD's verdict.
@@ -171,7 +192,7 @@ CCDs**, **needs attention** and `summary.txt`. Sections that unfold (▸) start 
 | page | what it shows |
 |---|---|
 | module **Summary** (`modules/<m>.html`) | each extension's best dark-current rate, noise, gain, CTI, serial-register charge (and the PSD σ of its traces), the reasons of its verdict; the phases with data; trends; reviews; the full reports |
-| **Phase N** (`modules/<m>_phase<N>.html`) | the phase's datasets (images of one setting taken in one go, labelled by time and parameters): dark current by extension (masked filled, unmasked open), pixel-charge histograms overlaid, a table, the fits; datasets compared in three units; Phase 1: **Traces and noise spectra**; composites and defect maps; the phase's plots and reports |
+| **Phase N** (`modules/<m>_phase<N>.html`) | the phase's datasets (images of one setting taken in one go, labelled by time and parameters): dark current by extension (masked filled, unmasked open), pixel-charge histograms overlaid, a table, the fits; datasets compared in three units; **Traces and noise spectra** of the phase; composites and defect maps (the 2×2 plots with all extensions); the phase's plots, additional analyses and reports |
 | **Dark current** (`_dc`) | every image's extensions side by side, units per binned pixel / per unbinned pixel / rate, the spread between extensions, trends, every fit, the series report |
 | **Clusters & gain** (`_clusters`) | gain and events per image, the cluster zoom-ins, g(n), the Fe-55 composites, widths vs energy, histograms |
 | **Noise** (`_noise`) | read noise and baseline per image, **Traces and noise spectra**, the crosstalk matrix, correlated noise, skip variance, illumination |
@@ -269,6 +290,7 @@ Every page works offline (no network) in Chrome, Safari or Firefox; open it by d
 | packet report and the module page template | `commissioning/packet_report.py`, `packet_report_template.html` |
 | campaign, verdicts | `commissioning/campaign.py`, `criteria_default.json`, `worker.py`, `ccd_metrics.py` |
 | the pages | `commissioning/site_pages.py` (home, modules, phases, topic tabs, images), `site_campaign.py` (all CCDs), `image_view.py` (viewer pictures) |
+| inputs, removal, extra analyses | `commissioning/inputs.py` (folders, `--remove`), `analyses.py` (`--analysis`) |
 | studies | `commissioning/tracks.py`, `illumination.py`, `correlated_noise.py`, `skip_variance.py`, `scan.py`, `histograms.py`, `report_page.py` (study.json) |
 | DC series | `commissioning/dc_series.py` |
 | defects | `commissioning/defects.py`; group scripts copied in `lsm_defects/` (`tools/sync_from_lsm_analysis.py [--check]`) |

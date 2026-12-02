@@ -82,6 +82,8 @@ class Campaign:
                 self.data = json.load(fh)
         else:
             self.data = dict(version=VERSION, created=_now(), inputs={}, runs=[])
+        self.data.setdefault("removed", {})          # inputs taken out with --remove (not taken again without --restore)
+        self.data.setdefault("analyses", {})         # --analysis scripts: {name: {file, phase, added}}
         # the campaign's id: reviews carry it, so a review file of another campaign is recognised
         self.data.setdefault("id", f"{os.path.basename(self.root)}@{self.data.get('created', _now())[:19]}")
         global ACTIVE
@@ -144,6 +146,18 @@ class Campaign:
                 ds = (e.get("datasets") or {}).get(tool, "")
                 first[ds] = min(first.get(ds, e.get("added", "")), e.get("added", ""))
         return sorted(first, key=lambda d: first[d], reverse=True)
+
+    def phase(self, path):
+        """The phase of an input: the one it was last given with (--phase), else 1 for traces / PSD traces, else
+        'other'."""
+        e = self.entry(path) or {}
+        if e.get("phase"):
+            return e["phase"]
+        return 1 if re.search(r"\.RJ45ADCDATA\d$", path) and os.path.basename(path).startswith(("trace_", "psd_")) else "other"
+
+    def phase_of_stem(self):
+        """{stem: phase} of the image inputs given with --phase."""
+        return {e["stem"]: e["phase"] for e in self.data["inputs"].values() if e.get("stem") and e.get("phase")}
 
     def stems(self, tool):
         return [e["stem"] for p, e in sorted(self.data["inputs"].items()) if tool in e.get("tools", []) and e.get("stem")]

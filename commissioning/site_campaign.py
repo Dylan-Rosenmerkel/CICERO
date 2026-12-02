@@ -98,7 +98,9 @@ def write(out, ccd_rows, data, mods, camp):
         common + "const F=" + json.dumps({k: dict(label=v.get("label", k), unit=v.get("unit", "")) for k, v in fields.items()})
         + ",SECS=" + json.dumps(secs) + ";" + NUM_JS)
     # studies
-    put("studies", "Studies", "<h1>Studies over several modules</h1>" + studies_html(out), "")
+    an = SP.analyses_html(out, "../", None, camp, "any", [])
+    put("studies", "Studies", "<h1>Studies over several modules</h1>" + studies_html(out)
+        + (f"<h2>Additional analyses (--analysis)</h2>{an}" if an else ""), "")
     # criteria
     put("criteria", "Criteria", criteria_html(data, metrics, fields), "")
     return len(CTABS)

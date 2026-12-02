@@ -203,6 +203,96 @@ class Campaign(unittest.TestCase):
             self.assertEqual(idx[0]["verdict"], "pass")
 
 
+class Inputs(unittest.TestCase):
+    """commissioning/inputs.py (folders, removal) and analyses.py (extra scripts); the phase of an input."""
+
+    @classmethod
+    def setUpClass(cls):
+        p = os.path.join(SW, "commissioning")
+        if p not in sys.path:
+            sys.path.insert(0, p)
+
+    def test_folder_sift(self):
+        import inputs as IN
+        with tempfile.TemporaryDirectory() as d:
+            for n in ("run/avg_Image_4_1.fits", "run/Image_4_1.fits", "run/Image_5_2.fz", "run/trace_x_101_1.RJ45ADCDATA0",
+                      "run/psd_y_101_2.RJ45ADCDATA1", "run/img_a_L2_101_3.RJ45ADCDATA0", "run/img_b_L1_101_4.RJ45ADCDATA0",
+                      "run/img_b_L1_101_4.meta", "run/var_Image_4_1.fits", "run/plot.png", "run/sub/avg_Image_6_5.fits.bz2",
+                      "run/sub/avg_Image_4_1.fits", "run/bcfiles/avg_Image_9_9.fits", "run/CICERO_old/avg_Image_8_8.fits"):
+                os.makedirs(os.path.dirname(os.path.join(d, n)), exist_ok=True)
+                open(os.path.join(d, n), "w").write("x")
+            name, files, rep = IN.expand(os.path.join(d, "run"))
+            got = sorted(os.path.relpath(p, os.path.join(d, "run")) for p in files)
+            self.assertEqual(name, "run")
+            self.assertEqual(got, sorted(["avg_Image_4_1.fits", "Image_5_2.fz", "img_b_L1_101_4.RJ45ADCDATA0",
+                                          "psd_y_101_2.RJ45ADCDATA1", "sub/avg_Image_6_5.fits.bz2", "trace_x_101_1.RJ45ADCDATA0"]))
+            txt = "\n".join(rep)
+            for why in ("avg_ image is used", "DAQ binaries", "--skip-variance", "not data (.png)", "same name", "not searched"):
+                self.assertIn(why, txt)
+            _, files, _ = IN.expand(os.path.join(d, "run"), skip_variance=True)
+            self.assertTrue(any(os.path.basename(p) == "var_Image_4_1.fits" for p in files))
+            open(os.path.join(d, "l.txt"), "w").write("run/sub\nrun/Image_5_2.fz\n")      # a list of a folder and a file
+            self.assertEqual(len(IN.expand(os.path.join(d, "l.txt"))[1]), 3)
+
+    def test_remove_matches_and_derived(self):
+        import inputs as IN
+        with tempfile.TemporaryDirectory() as d:
+            root = os.path.join(d, "camp")
+            l1 = os.path.join(root, "L1", "img_b_N10.fits")
+            ins = {"/data/r1/avg_Image_4_1.fits": dict(stem="avg_Image_4_1"), "/data/r1/avg_Image_5_2.fits": dict(stem="avg_Image_5_2"),
+                   "/data/r2/trace_x_101_1.RJ45ADCDATA0": dict(kind="trace"),
+                   "/data/r2/img_b_L1_101_4.RJ45ADCDATA0": dict(kind="L1", made=[l1]), l1: dict(stem="img_b_N10")}
+            self.assertEqual(IN.matches(ins, ["*Image_5*"])[0], ["/data/r1/avg_Image_5_2.fits"])
+            self.assertEqual(sorted(IN.matches(ins, ["/data/r2"])[0]), sorted(["/data/r2/img_b_L1_101_4.RJ45ADCDATA0",
+                                                                               "/data/r2/trace_x_101_1.RJ45ADCDATA0", l1]))
+            self.assertEqual(IN.matches(ins, ["nothing*"]), ([], ["nothing*"]))
+            for n in ("records/images/avg_Image_4_1.json.gz", "root/panaSKImg_clustersRec_avg_Image_4_1_ext1.root",
+                      "root/panaSKImg_clustersRec_avg_Image_4_10_ext1.root", "dc_fits/avg_Image_4_1_EXT1.png",
+                      "image/avg_Image_4_1.html", "records/packet/trace_x_101_1.RJ45ADCDATA0.json.gz",
+                      "L0/trace_x_101_1_RJ45ADCDATA0/summary.json", "L1/img_b_N10.fits"):
+                os.makedirs(os.path.dirname(os.path.join(root, n)), exist_ok=True)
+                open(os.path.join(root, n), "w").write("x")
+            rel = lambda p, e: sorted(os.path.relpath(x, root) for x in IN.derived(root, p, e))
+            self.assertEqual(rel("/data/r1/avg_Image_4_1.fits", ins["/data/r1/avg_Image_4_1.fits"]),
+                             ["dc_fits/avg_Image_4_1_EXT1.png", "image/avg_Image_4_1.html",
+                              "records/images/avg_Image_4_1.json.gz", "root/panaSKImg_clustersRec_avg_Image_4_1_ext1.root"])
+            self.assertEqual(rel("/data/r2/trace_x_101_1.RJ45ADCDATA0", ins["/data/r2/trace_x_101_1.RJ45ADCDATA0"]),
+                             ["L0/trace_x_101_1_RJ45ADCDATA0", "records/packet/trace_x_101_1.RJ45ADCDATA0.json.gz"])
+            self.assertIn("L1/img_b_N10.fits", rel(l1, ins[l1]))           # made in the campaign: deleted too
+            self.assertEqual(rel("/data/x.fits", {}), [])                   # the data files are never touched
+
+    def test_phase_and_analysis(self):
+        import campaign as CA
+        import analyses as AN
+        with tempfile.TemporaryDirectory() as d:
+            c = CA.Campaign(os.path.join(d, "camp"))
+            t, im = os.path.join(d, "trace_x_101_1.RJ45ADCDATA0"), os.path.join(d, "avg_Image_4_1.fits")
+            for p in (t, im):
+                open(p, "w").write("x")
+            c.add(t, "packet", kind="trace")
+            c.add(im, "images", kind="image", stem="avg_Image_4_1")
+            self.assertEqual((c.phase(t), c.phase(im)), (1, "other"))      # defaults: traces Phase 1, images Other
+            c.entry(t)["phase"] = 2                                         # given again with --phase 2: moves
+            self.assertEqual(c.phase(t), 2)
+            c.save_record("images", "avg_Image_4_1", dict(acm=101, meta={"DATEINI": "2026-12-14T10:00:00"},
+                                                          summary=dict(ccds={"EXT1": dict(noise_e=0.15, masked_fit=dict(dc_e=1e-3))})))
+            s = os.path.join(d, "my_check.py")
+            open(s, "w").write('"""My check."""\nimport os\ndef analyse(inputs, out_dir):\n'
+                               '    open(os.path.join(out_dir, "DM01_a.png"), "w").write("x")\n'
+                               '    return dict(text=[str(len(inputs))], table=dict(head=["k"], rows=[[x["kind"]] for x in inputs]))\n')
+            n = AN.register(c, s, 2)
+            self.assertTrue(os.path.isfile(os.path.join(c.root, "analyses", "my_check.py")))   # the campaign's copy
+            self.assertEqual(AN.due(c, [], {1}), [])
+            self.assertEqual(AN.due(c, [], {2}), [n])
+            lines, failed = AN.run(c, [n], lambda acm, *a: "DM01", os.path.join(d, "logs"), log=lambda m: None)
+            self.assertEqual(failed, [])
+            (name, res, folder), = AN.results(c.root, c.data, 2)
+            self.assertEqual((res["title"], res["text"], res["table"]["rows"]), ("My check", ["1"], [["trace"]]))
+            self.assertTrue(os.path.isfile(os.path.join(folder, "DM01_a.png")))
+            self.assertTrue(AN.drop(c, n))
+            self.assertEqual(AN.results(c.root, c.data), [])
+
+
 class Reviews(unittest.TestCase):
     """commissioning/reviews.py: merge, import, the files the pages read; run_CICERO --campaign DIR (no INPUT)."""
 
@@ -659,18 +749,20 @@ class SitePages(unittest.TestCase):
             self.assertEqual(SC.remove_old(d), 0)
 
     def test_traces_section(self):
-        """Traces / PSD traces (packet rows) get their section: numbers per extension and the trace / spectrum page."""
-        rows = {"EXT1": dict(ccd="CCD_D", values={"packet.psd_sigma_adu": 41.4, "packet.traces": 1, "packet.psd_traces": 1},
-                             reasons=[["warn", "trace", "[Packets] trace t.RJ45: quality off", "Packets: trace quality"]],
-                             tools={"Packets": dict(verdict="warn", reasons=[], reports=[["EXT1: full report", "packet/A.html"]])}),
-                "EXT2": dict(ccd="CCD_E", values={}, reasons=[], tools={})}
+        """Traces / PSD traces (packet rows) per phase: numbers per extension and the trace / spectrum page."""
         import site_pages as SP
-        h = SP.packet_html("../", rows)
+        rows = [dict(module="DM22", ext="EXT1", ccd="CCD_D", phase=1, verdict="warn", values={"psd_sigma_adu": 41.4, "traces": 1},
+                     reasons=[["warn", "trace", "trace t.RJ45: quality off", "trace quality"]], links=[["module page", "A.html"]]),
+                dict(module="DM22", ext="EXT2", ccd="CCD_E", phase=2, verdict="pass", values={"psd_sigma_adu": 7.0},
+                     reasons=[], links=[["module page", "phase2/A.html"]])]
+        h = SP.packet_html("../", rows, 1)
         self.assertIn("41.4", h)
         self.assertIn("../packet/A.html", h)
         self.assertIn("trace t.RJ45: quality off", h)
-        self.assertNotIn("EXT2", h)
-        self.assertEqual(SP.packet_html("../", {"EXT2": rows["EXT2"]}), "")
+        self.assertNotIn("EXT2", h)                                       # Phase 2's trace is on Phase 2
+        self.assertIn("../packet/phase2/A.html", SP.packet_html("../", rows, 2))
+        self.assertIn("<th>phase</th>", SP.packet_html("../", rows))      # Noise tab: every phase
+        self.assertEqual(SP.packet_html("../", rows, 3), "")
 
     def test_viewer_png_and_lut(self):
         import numpy as np

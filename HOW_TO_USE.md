@@ -19,8 +19,16 @@ called `damic` by itself; you do not need to activate it.
 run_CICERO INPUT [options]
 ```
 
-`INPUT` is one file, or a `.txt` list with one path per line (relative paths are relative to the list; `#` starts a
-comment; any order, any mix of types):
+`INPUT` is one file, a data folder, or a `.txt` list with one path per line: files and / or folders, relative paths
+relative to the list, `#` starts a comment, any order, any mix of types. A folder is searched with its subfolders for
+what CICERO can analyse:
+- **taken:** averaged images, skip-resolved images without an `avg_` image beside them, traces and PSD traces, L1
+  files, and `var_` images (with `--skip-variance`);
+- **left out:** DAQ binaries of averaged images, lone `.meta` files, plots, logs, ROOT files, `bcfiles/`, and
+  `CICERO_*` and campaign folders.
+
+The run lists what it took and what it left out, and why. `--dry-run` shows this, what is new to the campaign and
+which phase it goes to, without processing anything.
 
 | input | files |
 |---|---|
@@ -97,6 +105,22 @@ run_CICERO packet.txt --packet --module-list modules.csv   # packet reports only
 run_CICERO series.txt --dc-series --dc-limit 0.01 --no-clusters
 run_CICERO images.txt --defect-map --no-clusters
 run_CICERO sr.txt --sr --no-clusters
+
+# a data folder: searched with its subfolders; --dry-run shows what it finds and does nothing
+run_CICERO /data/2026-12-14_run3/ --phase 1 --campaign ~/comm/LSM2026 --dry-run
+run_CICERO /data/2026-12-14_run3/ --phase 1 --campaign ~/comm/LSM2026
+
+# move data to another phase: give it again with that --phase (only what the phase adds is computed)
+run_CICERO trace_2x5x100_ch1_101_20261215_220300_2.RJ45ADCDATA1 --phase 2 --campaign ~/comm/LSM2026
+
+# take data out of a campaign: first shows what matches; --yes deletes its results (never the data files)
+run_CICERO --campaign ~/comm/LSM2026 --remove '*Image_5*'
+run_CICERO --campaign ~/comm/LSM2026 --remove /data/2026-12-14_run3/ --yes
+run_CICERO /data/2026-12-14_run3/ --phase 1 --restore --campaign ~/comm/LSM2026    # take removed files again
+
+# your own analysis on a phase's data (kept by the campaign, run again when the phase gets data)
+run_CICERO --campaign ~/comm/LSM2026 --analysis analyses/example_noise_vs_time.py --phase 1
+run_CICERO --campaign ~/comm/LSM2026 --drop-analysis example_noise_vs_time
 
 # campaigns: data arriving packet by packet into one folder
 run_CICERO day1.txt --phase 1 --campaign ~/comm/LSM2026 --module-list modules.csv
@@ -209,9 +233,40 @@ Options given on the command line win over the phase's (e.g. `--clusterer auto`)
 `--no-clusters` the cluster steps are left out. Steps that need their own data are separate flags: `--illumination`
 (LED / hot-wire images), `--sr` (serial-register images, Phase 2).
 
-Where the results show up: an image goes to the phase of the run that processed it, on a page per phase and module
-(`modules/<module>_phase<N>.html`); images processed without `--phase` go to "other". So give every commissioning run
-its `--phase`. Traces and PSD traces always belong to **Phase 1**. On the Phase 1 page and the Noise tab, "Traces and
+**The phase belongs to the data.** Each input keeps the phase it was last given with, on a page per phase and module
+(`modules/<module>_phase<N>.html`).
+- **Moving data:** giving an input again with another `--phase` moves it. Nothing is fitted again; only what the new
+  phase adds is computed, such as the dark-current series for Phase 2.
+- **Without `--phase`:**
+  - no options are switched on;
+  - a new image goes to **Other** (its own tab);
+  - a new trace or PSD trace goes to Phase 1;
+  - an input already in the campaign keeps its phase.
+
+**Traces and PSD traces:** "Traces and noise spectra" on each phase page gives, per extension, the number of traces,
+the PSD noise σ (raw and after CDS) and the verdict, and links to the interactive trace view and noise spectrum
+(`packet/`; another phase's traces are in `packet/phase<N>/`). The Noise tab shows every phase. A module with only
+traces so far gets its phase page too.
+
+### Extra analyses (`--analysis`)
+
+```python
+"""Title shown on the pages."""
+def analyse(inputs, out_dir):
+    # inputs: one dict per input of the phase: path, name, kind ('image', 'trace', 'psd', 'L1', 'var'), phase,
+    #   module, acm, added; images also stem, meta (FITS header), ccds {EXTn: {gain, noise_e, dc_e, dc_masked_e, ...}}
+    # out_dir: empty folder for PNG / CSV files; <module>_*.png shows only on that module's pages
+    return dict(text=["..."], table=dict(head=["a", "b"], rows=[[1, 2]]))    # or a list of lines, or nothing
+```
+
+`--analysis FILE.py --phase N` runs it on all of the campaign's Phase N data; without `--phase` it runs on every
+input.
+- **Kept by the campaign:** the campaign keeps a copy (`DIR/analyses/<name>.py`) and runs it again whenever a run
+  brings data of its phase, or data are removed.
+- **Where the results show up:** on the Phase N page (on the module summary without a phase) and on the campaign's
+  Studies tab.
+- **If it fails:** the error is shown on the page, with the traceback in `logs/analysis_<name>.log`.
+- **Example:** [analyses/example_noise_vs_time.py](analyses/example_noise_vs_time.py). Traces and PSD traces always belong to **Phase 1**. On the Phase 1 page and the Noise tab, "Traces and
 noise spectra" gives per extension the number of traces, the PSD noise σ (raw and after CDS) and the verdict, and
 links to the interactive trace view and noise spectrum (`packet/`). A module with only traces so far gets a Phase 1
 page too.
@@ -256,6 +311,12 @@ tables, on the campaign's Studies tab (`campaign/studies.html`). Not with `--pac
 | `--criteria FILE` | `commissioning/criteria_default.json` | pass / warn / fail limits; replacing them re-judges everything without new fits |
 | `--reprocess` | off | process the given inputs again |
 | `--refresh-all` | off | rebuild every tool's results, not only this run's |
+| `--dry-run` | off | show what INPUT holds (a folder with its subfolders), what is new to the campaign and its phase; process nothing |
+| `--remove TARGET ...` | | take inputs out of the campaign: a file, a folder (also one no longer on disk), a `.txt` list, or a pattern on the name or path (`'*Image_5*'`); lists them, and with `--yes` deletes their results (records, cluster files, plots, pages, L0 / L1 products) and makes the pages again; the defect-map groups they were in are made again from their other images. The data files are never touched. Fe-55 composites and g(n) curves made with them stay until those are run again |
+| `--yes` | off | with `--remove`: do it |
+| `--restore` | off | take inputs removed earlier again (they are left out otherwise, also when their folder is given) |
+| `--analysis FILE.py` | | an extra analysis (below); repeat for several; also without INPUT |
+| `--drop-analysis NAME` | | take an extra analysis and its results out of the campaign |
 | `--dataset NAME` | default data set | a module measured more than once (e.g. after a repair): its own reports per data set; the newest gives the verdict |
 | `--reviews FILE ...` | | merge review files downloaded from the pages into `DIR/reviews.js` |
 | `--no-review-helper` | off | do not start the local helper through which pages save reviews |
@@ -309,6 +370,7 @@ compare with earlier behaviour.
 | `plots/` | fit and pedestal plots (`*_DCfit_EXTn.pdf`, `*_DCfit_masked_EXTn.pdf`, `*_Baseline_EXTn.pdf`, `*_Sigma_EXTn.pdf`) |
 | `image/data/` | the pictures of each CCD for the image pages' viewer |
 | `L0/`, `L1/`, `compressed/` | raw-data products |
+| `analyses/` | the extra analysis scripts (a copy each) and their results |
 | `reviews.js`, `reviews.csv`, `reviews.txt` | the reviews written on the pages |
 | `campaign.json`, `criteria.json`, `records/`, `modules.csv` | the campaign's ledger, limits, kept results, module list |
 | `logs/` | failures and composite output |

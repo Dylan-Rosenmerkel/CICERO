@@ -8,14 +8,22 @@ and the page to look at.
 Put every run of one cooldown into one campaign folder and give each run its phase:
 
 ```bash
+run_CICERO /data/day1/        --phase 1 --campaign DIR --dry-run       # what it finds; nothing processed
 run_CICERO phase1_day1.txt --phase 1 --campaign DIR --module-list modules.csv   # first run: the module list (kept)
 run_CICERO phase1_day2.txt --phase 1 --campaign DIR                             # later runs: only new files are processed
 run_CICERO phase2.txt      --phase 2 --campaign DIR
 run_CICERO phase3.txt      --phase 3 --campaign DIR
 ```
 
-- **A list can mix every kind of file.** It can hold traces (`trace_*`), PSD traces (`psd_*`), averaged images, raw
-  skip-resolved images and L1 files. CICERO recognises each one by its name.
+- **INPUT can be the DAQ's data folder.** CICERO searches it with its subfolders and takes what it can analyse:
+  traces (`trace_*`), PSD traces (`psd_*`), averaged images, raw skip-resolved images and L1 files. It leaves out the
+  rest and says what. Add `--dry-run` first to see what it found. A `.txt` list of files and folders works too.
+- **Something belongs to another phase?** Give it again with that phase (e.g. a trace taken during Phase 2:
+  `run_CICERO trace_x.RJ45ADCDATA1 --phase 2 --campaign DIR`); it moves without being fitted again.
+- **Something should not be in the campaign?** `run_CICERO --campaign DIR --remove '*pattern*'` lists it; add
+  `--yes` to delete its results. The data files are never touched.
+- **Need an extra check?** `run_CICERO --campaign DIR --analysis my_check.py --phase N` runs your script on the
+  phase's data and keeps it for later runs (see HOW_TO_USE.md, "Extra analyses").
 - **What each preset switches on.** Every preset clusters with A_GMX, writes g(n)-corrected cluster files, runs the
   Fe-55 composite on them and makes the defect maps. Phase 1 adds `--tracks --correlated-noise --skip-variance
   --scan auto`. Phase 2 adds `--dc-series --scan time`. Phase 3 adds `--scan auto --tracks`. Options you type
@@ -37,7 +45,8 @@ Open `DIR/index.html`. It has a box per module and extension; click a module.
 | an image (click it anywhere) | the ds9-like viewer, every number, both dark-current fits, its cluster zoom-ins |
 | **all CCDs** (top right) | every CCD of the campaign: the grid, what needs attention, distributions, every number (CSV), the studies over several modules, the criteria |
 
-An image lands on the page of the phase it was run with. Traces and PSD traces always land on Phase 1. Sections that
+Each input lands on the page of the phase it was last given with. Without `--phase`, new images go to "Other" and
+new traces to Phase 1. Sections that
 unfold (▸) start closed; click them to open.
 
 Status of each tool: tested on real data unless it says otherwise; see [STATUS.md](STATUS.md). The limits are

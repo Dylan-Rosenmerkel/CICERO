@@ -410,10 +410,11 @@ def build(paths, out_dir, module_list=None, autoconfig_args=(), log=print, mods_
     return lines[:1] + pre + lines[1:]
 
 
-def render(items, out_dir, mods_of, n_files=None, classes=None):
-    """packet/: one page per module and the overview rows, from every packet item (file_items, image_items) of the
-    campaign. Returns (summary lines, overview rows: one per CCD)."""
-    pdir = os.path.join(out_dir, "packet")
+def render(items, out_dir, mods_of, n_files=None, classes=None, sub=""):
+    """packet/[sub/]: one page per module and the overview rows, from every packet item (file_items, image_items) of
+    the campaign (sub: the traces of another phase than Phase 1, e.g. 'phase2'). Returns (summary lines, overview
+    rows: one per CCD; 'page' relative to packet/)."""
+    pdir = os.path.join(out_dir, "packet", sub)
     os.makedirs(pdir, exist_ok=True)
     nk = lambda k: sum(1 for it in items if it.get("kind") == k)
     lines = [f"commissioning packet: {len({it.get('file') for it in items})} file(s) with data: {nk('trace')} trace, "
@@ -483,7 +484,7 @@ def render(items, out_dir, mods_of, n_files=None, classes=None):
                    + hashlib.sha1("\n".join(sorted({f[1] for it in its for f in it[5]})).encode()).hexdigest()[:10])
         for r in ov:
             if r["module"] == module:
-                r["page"] = rid + ".html"
+                r["page"] = (f"{sub}/" if sub else "") + rid + ".html"
         lines.append(f"  {rid}: CCDs {', '.join(c['label'] for c in ccd_list)}; {', '.join(t['label'] for t in tabs)}  "
                      f"({os.path.getsize(path) / 1e6:.1f} MB)")
     return lines, ov

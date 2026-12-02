@@ -3,9 +3,11 @@
 with CICERO's own engine. No panaSKImg and no other repository: every module it uses
 is in this folder (engine/, clustering/, commissioning/).
 
-    run_CICERO INPUT [-o PARENT] [-j N] [options]      INPUT: an image, a raw DAQ file, or a .txt list of them
+    run_CICERO INPUT [-o PARENT] [-j N] [options]      INPUT: an image, a raw DAQ file, a data folder, or a .txt list
     run_CICERO INPUT --campaign DIR [options]          add INPUT to the campaign DIR (data arriving in packets)
     run_CICERO --campaign DIR                          no INPUT: open the campaign, with the review helper
+    run_CICERO --campaign DIR --remove TARGET [--yes]  take inputs out of the campaign (their results deleted)
+    run_CICERO --campaign DIR --analysis F.py [--phase N]   an extra analysis, kept by the campaign
     run_CICERO -h            the flags;      run_CICERO -h -v      the full guide
 
 Every run is a campaign (commissioning/campaign.py): a new folder (CICERO_<run name>/), or with --campaign DIR a
@@ -161,30 +163,14 @@ def ensure_environment(env_name):
 # =============================================================================
 # Inputs and module names
 # =============================================================================
-def read_inputs(path):
-    """(run name, [paths]) from an image, a raw DAQ file (.RJ45ADCDATA<ch>) or a .txt list of them."""
-    path = os.path.abspath(path)
-    if not os.path.isfile(path):
-        die(f"{path} not found")
-    if path.endswith(".txt"):
-        base, files = os.path.dirname(path), []
-        with open(path) as fh:
-            for line in fh:
-                line = line.strip()
-                if not line or line.startswith("#"):
-                    continue
-                p = line if os.path.isabs(line) else os.path.join(base, line)
-                if not os.path.isfile(p):
-                    die(f"{p} (from {os.path.basename(path)}) not found")
-                files.append(os.path.abspath(p))
-        if not files:
-            die(f"nothing listed in {path}")
-        return os.path.basename(path)[:-4], files
-    if RAW_INPUT.search(path):
-        return RAW_INPUT.sub("", os.path.basename(path)), [path]
-    if not path.endswith(IMAGE_EXT):
-        die(f"{path} is neither an image ({', '.join(IMAGE_EXT)}), a raw DAQ file (.RJ45ADCDATA<ch>) nor a .txt list")
-    return image_stem(path), [path]
+def read_inputs(path, skip_variance=False):
+    """(run name, [paths], report lines) from an image, a raw DAQ file, a .txt list (of files and / or folders) or a
+    data folder, searched with its subfolders for what CICERO can analyse (commissioning/inputs.py)."""
+    import inputs as IN
+    try:
+        return IN.expand(path, skip_variance)
+    except ValueError as e:
+        die(str(e))
 
 
 def parse_modules(items):
@@ -241,6 +227,7 @@ SHORT_EPILOG = """\
 examples:
   run_CICERO phase1.txt --phase 1 --campaign DIR --module-list modules.csv    commissioning (traces, PSD, images)
   run_CICERO phase2.txt --phase 2 --campaign DIR                              (--phase 3 likewise)
+  run_CICERO /data/run3/ --phase 1 --campaign DIR --dry-run                   a data folder: what it holds
   run_CICERO images.txt                          fits and clusters (clusterer auto)
   run_CICERO images.txt --gain-correction --composite --module-list modules.csv
   run_CICERO packet.txt --packet --module-list modules.csv
@@ -249,7 +236,10 @@ examples:
 run_CICERO -h -v   full guide: inputs, outputs, the clustering chains, the commissioning tools"""
 
 HELP_EPILOG = """\
-inputs (one file or a .txt list, one path per line, relative to the .txt; # comments; any order):
+inputs (one file, a data folder, or a .txt list of files / folders, one per line, relative to the .txt; # comments;
+any order). A folder is searched with its subfolders (commissioning/inputs.py); DAQ binaries of averaged images,
+.meta files, plots, logs, ROOT files, bcfiles/ and CICERO_* / campaign folders are left out (listed); --dry-run shows
+what it found and what is new, without processing:
   avg_*.fits, .fits.bz2, .fz, .fits.gz   averaged images (any size, binning, number of skips); skip-resolved raw
                                          FITS files are compressed first (mean over the skips, --skip-start K)
   trace_* / psd_* .RJ45ADCDATA<ch>       level-0 traces: decoded, checked, plotted -> L0/; Phase 1 "Traces and noise
@@ -319,8 +309,18 @@ commissioning phases (--phase N; options given yourself win; not with --packet):
                  --skip-variance --scan auto
   --phase 2      dark current: + --dc-series --scan time          (SR images: add --sr)
   --phase 3      optimisation for the science run: + --scan auto --tracks
-  The images of a run land on that phase's pages; traces and PSD traces on Phase 1. docs/COMMISSIONING_PLAN.md: the
-  command and the page for every step.
+  The phase belongs to the data: each input keeps the phase it was last given with; given again with another
+  --phase it moves (no new fits). Without --phase: no options, new images to 'Other', new traces to Phase 1.
+  docs/COMMISSIONING_PLAN.md: the command and the page for every step.
+
+removing data (--remove TARGET ... --yes): a file, a folder, a .txt list or a pattern ('*Image_5*'). Without --yes
+  it lists what matches; with it, the inputs' results (records, cluster files, plots, pages, L0 / L1 products) are
+  deleted and the pages made again; defect-map groups they were in are made again from their other images. Data files
+  are never touched. Removed inputs stay out when their folder is given again; --restore takes them back.
+
+extra analyses (--analysis FILE.py [--phase N]): def analyse(inputs, out_dir) (commissioning/analyses.py; example:
+  analyses/example_noise_vs_time.py). Kept by the campaign (DIR/analyses/) and run again whenever its phase gets data;
+  results on the phase page and the Studies tab. --drop-analysis NAME takes it out.
 
 commissioning tools:
   --packet       the list is a commissioning packet (traces, PSD traces, images, L1 files): one interactive report
@@ -431,6 +431,23 @@ def build_parser(full=False):
     g.add_argument("--port", type=int, default=8765, help="first port the review helper tries (default 8765)")
     g.add_argument("--reviews", metavar="FILE", nargs="+", default=[],
                    help="review files downloaded from the pages (reviews.js): merged into DIR/reviews.js (also without INPUT)")
+    g.add_argument("--dry-run", action="store_true",
+                   help="show what INPUT holds (a folder is searched with its subfolders), what is new to the campaign "
+                        "and which phase it goes to; nothing is processed")
+    g.add_argument("--remove", metavar="TARGET", nargs="+", default=None,
+                   help="take inputs out of the campaign: a file, a folder, a .txt list or a pattern ('*Image_5*'); "
+                        "shows what matches; with --yes their results are deleted for good (the data files are not "
+                        "touched) and the pages made again. Removed inputs are not taken again without --restore")
+    g.add_argument("--yes", action="store_true", help="with --remove: do it")
+    g.add_argument("--restore", action="store_true",
+                   help="take inputs that were removed from the campaign (--remove) again")
+    g.add_argument("--analysis", metavar="FILE.py", action="append", default=[],
+                   help="an extra analysis script (def analyse(inputs, out_dir); see commissioning/analyses.py): run on "
+                        "the campaign's data of --phase N (every phase without it), kept by the campaign and run "
+                        "again whenever that phase gets data; results on the phase page and the Studies tab "
+                        "(repeat for several; also without INPUT)")
+    g.add_argument("--drop-analysis", metavar="NAME", action="append", default=[],
+                   help="take an extra analysis (and its results) out of the campaign")
     g.add_argument("--refresh-all", action="store_true",
                    help="rebuild every tool's pages from the kept results (default: only the tools of this run, and all "
                         "of them after --criteria / --reprocess)")
@@ -589,9 +606,72 @@ def reviews_only(args):
     return 0
 
 
+def remove_preview(args, cj, out):
+    """--remove: what matches (standard library only); without --yes, stop here."""
+    import inputs as IN
+    paths, none = IN.matches(cj.get("inputs") or {}, args.remove)
+    if none:
+        print(f"{PROG} --remove: nothing in the campaign matches {', '.join(none)}")
+    if not paths:
+        die("nothing to remove (the campaign's inputs are listed in campaign.json; a pattern is matched against the file "
+            "name and the path)")
+    print(f"{PROG} --remove: {len(paths)} input(s) of {out}:")
+    for p in paths[:40]:
+        print(f"  {os.path.basename(p)}   ({os.path.dirname(p)})")
+    if len(paths) > 40:
+        print(f"  ... and {len(paths) - 40} more")
+    if not args.yes:
+        print("nothing removed yet. Add --yes to delete their results for good and make the pages again "
+              "(the data files themselves are not touched).")
+        sys.exit(0)
+
+
+def dry_run(args, files, out, report, phase_line):
+    """--dry-run: what INPUT holds, what is new to the campaign, which phase it goes to (standard library only)."""
+    import json
+    import inputs as IN
+    ins = {}
+    if os.path.exists(os.path.join(out, "campaign.json")):
+        with open(os.path.join(out, "campaign.json")) as fh:
+            ins = json.load(fh).get("inputs") or {}
+
+    def current(p):
+        st = os.stat(p)
+        return (ins.get(p) or {}).get("key") == [int(st.st_size), int(st.st_mtime_ns)]
+    new = [p for p in files if not current(p)]
+    kinds = {}
+    for p in new:
+        kinds[IN.kind_of(p)] = kinds.get(IN.kind_of(p), 0) + 1
+    print(f"{PROG} --dry-run: {len(files)} input(s) for {out}")
+    for line in report:
+        print(f"  {line.strip()}")
+    print(f"  new or changed: {len(new)}" + (f" ({', '.join(f'{c} {IN.KIND_LABEL.get(k, k)}' for k, c in sorted(kinds.items()))})"
+                                              if new else "") + f"; already in the campaign: {len(files) - len(new)}")
+    moved = [p for p in files if current(p) and args.phase and (ins[p].get("phase") or None) != args.phase]
+    if moved:
+        print(f"  already there, moved to Phase {args.phase}: {len(moved)}")
+    print(f"  {phase_line}" if phase_line else "  no --phase: images go to 'Other', traces and PSD traces to Phase 1 "
+                                              "(an input given before keeps its phase)")
+    for p in new[:30]:
+        print(f"    {os.path.basename(p)}")
+    if len(new) > 30:
+        print(f"    ... and {len(new) - 30} more")
+    print("nothing was processed (--dry-run)")
+    return 0
+
+
 def check_request(args):
-    """Checks with the standard library only (before the environment is looked for)."""
-    run_name, files = read_inputs(args.input)
+    """Checks with the standard library only (before the environment is looked for). Returns (run name, inputs, output
+    folder, modules, report lines on the inputs)."""
+    maintenance = args.input is None                 # --remove / --analysis / --drop-analysis on the campaign only
+    if args.remove and args.input is not None:
+        die("--remove takes no INPUT: run_CICERO --campaign DIR --remove TARGET ...")
+    if maintenance and not args.campaign:
+        die("--remove, --analysis and --drop-analysis without INPUT need --campaign DIR")
+    for a in args.analysis:
+        if not (os.path.isfile(a) and a.endswith(".py")):
+            die(f"--analysis {a}: not a Python file")
+    run_name, files, report = ("campaign", [], []) if maintenance else read_inputs(args.input, args.skip_variance)
     if args.campaign:
         out = os.path.abspath(os.path.expanduser(args.campaign))
         if os.path.isdir(out) and os.listdir(out) and not os.path.exists(os.path.join(out, "campaign.json")):
@@ -603,6 +683,24 @@ def check_request(args):
         out = os.path.join(os.path.abspath(args.parent), OUT_PREFIX + run_name)
         if os.path.exists(out) and os.listdir(out) and not args.overwrite:
             die(f"{out} already exists; use --overwrite to replace it, or --campaign {out} to add these inputs to it")
+    if maintenance and not os.path.exists(os.path.join(out, "campaign.json")):
+        die(f"{out} is not a campaign folder (no campaign.json)")
+    removed = {}
+    if os.path.exists(os.path.join(out, "campaign.json")):
+        import json
+        with open(os.path.join(out, "campaign.json")) as fh:
+            cj = json.load(fh)
+        removed = cj.get("removed") or {}
+        if args.remove:
+            remove_preview(args, cj, out)
+    if removed and not args.restore:
+        gone = [p for p in files if p in removed]
+        if gone:
+            files = [p for p in files if p not in removed]
+            report.append(f"  left out: {len(gone)} input(s) removed from the campaign earlier (--restore takes them "
+                          f"again), e.g. {os.path.basename(gone[0])}")
+            if not files:
+                die("every input given was removed from the campaign earlier; --restore takes them again")
     if args.criteria and not os.path.isfile(args.criteria):
         die(f"--criteria {args.criteria} not found")
     if args.jobs < 1:
@@ -653,7 +751,7 @@ def check_request(args):
             die(f"MakeComposite macro {args.composite_macro} not found; give --composite-macro PATH")
     if args.packet and (args.gain_correction or args.composite or args.dc_series or args.defect_map or args.sr):
         die("--packet makes the packet reports only; run the other tools separately")
-    return run_name, files, out, parse_modules(args.module)
+    return run_name, files, out, parse_modules(args.module), report
 
 
 def prepare_output(run):
@@ -1335,6 +1433,48 @@ def to_process(run, images, tools_now):
     return need, done
 
 
+def remove_inputs(run):
+    """--remove ... --yes: delete the named inputs' results from the campaign (records, cluster files, plots, pages,
+    L0 / L1 products; the defect-map groups they were in are made again from the others) and remember them as
+    removed. The data files are not touched. Returns summary lines."""
+    import inputs as IN
+    camp, out = run.camp, run.out
+    paths, _ = IN.matches(camp.data["inputs"], run.args.remove)
+    stems = {camp.data["inputs"][p].get("stem") for p in paths} - {None}
+    names = {os.path.basename(p) for p in paths}
+    n_files, groups = 0, 0
+    for gj in glob.glob(os.path.join(out, "defects", "*", "group.json")):
+        try:
+            with open(gj) as fh:
+                g = json.load(fh)
+            fs = [os.path.basename(f) for f in (g.get("images") or []) + (g.get("files") or [])]
+        except (OSError, ValueError):
+            fs = []
+        if any(f in names or any(f == s or f.startswith(s + ".") for s in stems) for f in fs):
+            shutil.rmtree(os.path.dirname(gj))
+            groups += 1
+    for p in paths:
+        for q in IN.derived(out, p, camp.data["inputs"][p]):
+            if os.path.isdir(q):
+                shutil.rmtree(q)
+            else:
+                os.remove(q)
+            n_files += 1
+        del camp.data["inputs"][p]
+        camp.data["removed"][p] = time.strftime("%Y-%m-%dT%H:%M:%S")
+    for d in ("packet", "dc_series", "sr"):          # the tools' module reports: made again from what is left
+        for f in glob.glob(os.path.join(out, d, "**", "*.html"), recursive=True):
+            os.remove(f)
+    for d in glob.glob(os.path.join(out, "root*")):
+        if os.path.isdir(d):
+            file_list(d)
+    camp.save()
+    run.say(f"removed {len(paths)} input(s): {n_files} result file(s) deleted, {groups} defect-map group(s) to make again")
+    return [f"removed from the campaign (--remove): {len(paths)} input(s), {n_files} result file(s) deleted; "
+            f"{groups} defect-map group(s) taken out (made again from their other images, if any). Fe-55 composites and g(n) curves made "
+            f"with them are kept until those are run again.", *[f"  {os.path.basename(p)}" for p in paths[:40]]]
+
+
 def render_all(run, crit, mods_of, fresh, scope, refresh=False):
     """The tools' reports and verdicts, then the pages. fresh: {tool: inputs new to it in this run}; scope: the tools
     this run rebuilds (the tools it was given, and the images when images were processed); refresh: rebuild every tool
@@ -1374,21 +1514,25 @@ def render_all(run, crit, mods_of, fresh, scope, refresh=False):
 
     def packet():
         import packet_report as PR
-        items, ds_stem = {}, camp.dataset_of_stem("packet")
-        for p in camp.inputs("packet"):
+        items, ds_stem, ph_stem = {}, camp.dataset_of_stem("packet"), camp.phase_of_stem()
+        for p in camp.inputs("packet"):                # traces / PSD traces: per data set and phase
             if (camp.entry(p) or {}).get("kind") in ("trace", "psd"):
-                items.setdefault(camp.dataset(p, "packet"), []).extend(camp.load_record("packet", os.path.basename(p)) or [])
+                ph = camp.phase(p) if camp.phase(p) != "other" else 1
+                items.setdefault((camp.dataset(p, "packet"), ph), []).extend(camp.load_record("packet", os.path.basename(p)) or [])
         for s_ in sorted(by_tool["packet"]):
             c, part = cores.get(s_), camp.load_record("images_packet", s_)
             if c and part:
-                items.setdefault(ds_stem.get(s_, ""), []).extend(PR.image_items(
+                ph = ph_stem.get(s_) if ph_stem.get(s_) not in (None, "other") else 1
+                items.setdefault((ds_stem.get(s_, ""), ph), []).extend(PR.image_items(
                     c["path"], c["meta"], {int(n): tuple(v) for n, v in part.items()},
                     {int(n): v for n, v in (c.get("packet_numbers") or {}).items()}, c.get("char")))
         prow = []
-        for ds, its in sorted(items.items()):
-            run.say(f"packet pages ({len(its)} item(s){', data set ' + ds if ds else ''})")
-            lines, pr = PR.render(its, out, per_dataset("packet")(ds))
+        for (ds, ph), its in sorted(items.items()):
+            run.say(f"packet pages ({len(its)} item(s), phase {ph}{', data set ' + ds if ds else ''})")
+            lines, pr = PR.render(its, out, per_dataset("packet")(ds), sub="" if ph == 1 else f"phase{ph}")
             run.lines["comm"] += lines + [""]
+            for r in pr:
+                r["phase"] = ph
             prow += pr
         return PR.overview(camp, prow, crit)
 
@@ -1469,6 +1613,7 @@ def render_all(run, crit, mods_of, fresh, scope, refresh=False):
                           + ("" if kept is None else f"  (kept from {kept.get('made', 'an earlier run')})"))
     cdata = {}
     ccd_rows = CA.campaign_index(camp, tool_views, crit, keep=cdata)
+    cdata["packet_rows"] = [r for v in tool_views.get("packet", []) for r in v["ccds"]]   # traces per phase
     import site_pages as SP                       # index.html (home), modules/, image/: the pages to start from
     import reviews as RV_
     try:
@@ -1484,9 +1629,11 @@ def render_all(run, crit, mods_of, fresh, scope, refresh=False):
 def main(argv=None):
     args = parse_args(argv)
     phase_line = apply_phase(args, sys.argv[1:] if argv is None else list(argv))
-    if args.input is None:
+    if args.input is None and not (args.remove or args.analysis or args.drop_analysis):
         return reviews_only(args)
-    run_name, files, out, modules = check_request(args)
+    run_name, files, out, modules, report = check_request(args)
+    if args.dry_run:
+        return dry_run(args, files, out, report, phase_line)
     ensure_environment(args.env)                      # may re-run this script inside the conda environment and exit
     if args.temperature is not None:                  # read by pair_energy.py at import (g(n) and A_GMX energies)
         os.environ["COMM_TEMPERATURE_K"] = str(args.temperature)
@@ -1501,11 +1648,24 @@ def main(argv=None):
     run.dataset = None if args.dataset is None else CA.dataset_name(args.dataset)
     crit = CA.load_criteria(out, args.criteria)
     run.t0 = time.time()
+    import analyses as AN
+    given = [AN.register(run.camp, a, args.phase) for a in args.analysis]
+    for n in args.drop_analysis:
+        print(f"  analysis {n}: " + ("taken out of the campaign" if AN.drop(run.camp, n) else "not in the campaign"))
+    if args.restore:
+        for p in files:
+            run.camp.data["removed"].pop(p, None)
+    if args.remove:
+        run.lines["comm"] += remove_inputs(run) + [""]
+        args.refresh_all = True
     tools_now = (["packet"] if args.packet else ["images"]) + [t for t, on in (("dc_series", args.dc_series),
                                                                               ("defects", args.defect_map), ("sr", args.sr)) if on]
     print(f"{PROG} ({NP.VERSION}): {len(files)} input(s) -> {out}   ({args.jobs} images at a time, clusterer "
           f"{args.clusterer}; {'campaign' if args.campaign else 'new folder'}; tools: {', '.join(tools_now)})")
     mods_of = module_resolver(run)
+    for line in report:
+        print(f"  {line.strip()}")
+    run.lines["comm"] += [ln.strip() for ln in report] + ([""] if report else [])
     if phase_line:
         print(f"  {phase_line}")
         run.lines["comm"] += [phase_line, ""]
@@ -1602,6 +1762,20 @@ def main(argv=None):
         e = run.camp.entry(p)
         for t in tools_now:
             run.camp.add(p, t, kind="image", stem=e.get("stem") or image_stem(p), dataset=run.dataset)
+    if args.skip_variance:                            # var_ / std_ images: in the campaign (phase, --remove)
+        for p in files:
+            if os.path.basename(p).startswith(("var_", "std_")) and not RAW_INPUT.search(p):
+                run.camp.add(p, "skip_variance", kind="var")
+    if args.phase:                                    # the phase belongs to the data: given again, it moves
+        for p in set(files) | set(images) | set(l1_fits):
+            if run.camp.entry(p) is not None:
+                run.camp.entry(p)["phase"] = args.phase
+    phases_now = {run.camp.phase(p) for p in files if run.camp.entry(p) is not None} | ({"removed"} if args.remove else set())
+    names = AN.due(run.camp, given, phases_now)
+    if names:
+        al, af = AN.run(run.camp, names, mods_of, run.dirs["logs"], log=run.say)
+        run.lines["comm"] += ["extra analyses (--analysis):"] + al + [""]
+        run.failed += [(n, "analysis", e) for n, e in af]
     run.camp.add_run(sys.argv, tools_now + (["packet"] if l0_pages else []), list(need), done,
                      [ln for k in ("raw", "front", "gc", "comp") for ln in run.lines[k]])
     run.camp.save()

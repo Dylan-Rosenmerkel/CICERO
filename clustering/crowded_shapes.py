@@ -126,7 +126,8 @@ def shape_cluster(Q, valid, bg, hints, return_pixels=False, return_info=False, n
     import gmx as GX
     import crowded as CR
     H, W = Q.shape
-    cl0, info = GX.general_cluster(Q, valid, bg, return_info=True, split_crossings=True, **kw)
+    # only the fitted clouds of this first pass are used (mix_only: no clusters, few-electron finder or labels)
+    _, info = GX.general_cluster(Q, valid, bg, return_info=True, split_crossings=True, mix_only=True, **kw)
     bgh, _ = GX.hot_columns_as_dark(Q, valid, bg)
     R = np.where(valid, Q - bgh.mean, 0.0); Rp = np.clip(R, 0, None); V = np.where(valid, bgh.var, 1e6)
     eps = np.sqrt(np.where(valid, bgh.var, 1.0))

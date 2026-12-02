@@ -51,10 +51,37 @@ run_CICERO phase3.txt --phase 3 --campaign ~/comm/LSM2026                       
 | `--phase 2` | dark current: exposure series, continuous readout | A_GMX clusters, g(n) correction, Fe-55 composite, defect maps, `--dc-series`, `--scan time` |
 | `--phase 3` | optimisation for the science run: binning, skips, voltages | A_GMX clusters, g(n) correction, Fe-55 composite, defect maps, `--scan auto`, `--tracks` |
 
-- A list can mix every kind of file. Traces (`trace_*`) and PSD traces (`psd_*`) are recognised by their names and
-  appear on the module's **Phase 1** page and **Noise** tab, under "Traces and noise spectra". That section gives the
-  numbers per extension and links to the interactive trace view and noise spectrum. You do not need `--packet`.
-- Run the same command again as data arrive: only new files are processed.
+- **INPUT can be a data folder.** CICERO searches it and its subfolders. It takes:
+  - averaged images, and skip-resolved images that have no `avg_` image beside them;
+  - traces and PSD traces;
+  - L1 files;
+  - `var_` images, when `--skip-variance` is on (it is in `--phase 1`).
+
+  It leaves out DAQ binaries of averaged images, `bcfiles/`, plots, logs and earlier results, and lists what it left
+  out. `--dry-run` shows all this, and what is new to the campaign, without processing anything. INPUT can also be a
+  single file, or a `.txt` list of files and folders, and the list can mix every kind of file.
+- **Traces** (`trace_*`) and **PSD traces** (`psd_*`) are recognised by their names. They appear under "Traces and
+  noise spectra" on the phase page and the **Noise** tab, with the numbers per extension and a link to the
+  interactive trace view and noise spectrum. You do not need `--packet`.
+- **The phase belongs to the data.** Give a file or folder again with another `--phase` to move it, for example a
+  trace into Phase 2: `run_CICERO trace_x.RJ45ADCDATA1 --phase 2 --campaign DIR`. Only what the new phase adds is
+  computed.
+- **Without `--phase`:**
+  - no preset options are switched on;
+  - new images go to **Other**, a tab that appears when there is such data;
+  - new traces go to Phase 1;
+  - inputs already in the campaign keep their phase.
+- **Run the same command again as data arrive:** only new files are processed.
+- **Take data out:** `run_CICERO --campaign DIR --remove '*Image_5*'` (or a file, a folder, a `.txt` list).
+  - It first lists what matches; add `--yes` to delete those results for good and remake the pages. The data files
+    themselves are never touched.
+  - Removed files are not taken again when their folder is given again; `--restore` takes them back.
+- **Your own analysis:** `run_CICERO --campaign DIR --analysis my_check.py --phase 2`.
+  - The script defines `analyse(inputs, out_dir)`; see
+    [analyses/example_noise_vs_time.py](analyses/example_noise_vs_time.py).
+  - The campaign keeps a copy and runs it again whenever Phase 2 gets data.
+  - Its text, table and plots appear on the Phase 2 page and the Studies tab.
+  - `--drop-analysis NAME` takes it out.
 - `--module-list modules.csv` names the modules (ACM → module); give it once, the campaign keeps it.
 - To check a step: [docs/COMMISSIONING_PLAN.md](docs/COMMISSIONING_PLAN.md) gives the command and the page for every step
   of the plan. [docs/CICERO_user_guide.md](docs/CICERO_user_guide.md) explains every page and number.

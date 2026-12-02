@@ -179,6 +179,13 @@ def mean_exts(images):
 def build(out, cores, ccd_rows, mods_of, camp, reviews, cdata=None):
     """write index.html, modules/, image/, campaign/ from the campaign records (cdata: campaign_index's page data) and; returns one summary line"""
     imgs = [x for x in (image_entry(c, mods_of, camp) for c in cores) if x]
+    pmap = camp.phase_of_stem() if hasattr(camp, "phase_of_stem") else {}
+    for im in imgs:                                   # the phase the image was last given with (it can move)
+        im["phase"] = pmap.get(im["stem"], im["phase"])
+    import campaign as CA
+    pk = {}                                           # traces / PSD traces per module (rows with their phase)
+    for r in (cdata or {}).get("packet_rows") or []:
+        pk.setdefault(CA.split_module(r["module"])[0], []).append(r)
     by_mod = {}
     for im in imgs:
         by_mod.setdefault(im["module"], []).append(im)
@@ -187,13 +194,14 @@ def build(out, cores, ccd_rows, mods_of, camp, reviews, cdata=None):
     mods = sorted(by_mod, key=natural)
     os.makedirs(os.path.join(out, "modules"), exist_ok=True)
     os.makedirs(os.path.join(out, "image"), exist_ok=True)
+    for x in glob.glob(os.path.join(out, "modules", "*.html")) + glob.glob(os.path.join(out, "image", "*.html")):
+        os.remove(x)                                  # all made again below (a removed module / image leaves none)
     rows_of = {}
     for r in ccd_rows:
         rows_of.setdefault(r["module"], {})[r["ext"]] = r
-    phases_of = {m: sorted({im["phase"] for im in by_mod[m]}                 # traces / PSD traces (--packet): Phase 1
-                           | ({1} if any("Packets" in (r.get("tools") or {}) for r in rows_of.get(m, {}).values()) else set()),
+    phases_of = {m: sorted({im["phase"] for im in by_mod[m]} | {r.get("phase") or 1 for r in pk.get(m, [])},
                            key=lambda p: (p == "other", str(p))) for m in mods}
-    nav = dict(mods=mods, phases=phases_of)
+    nav = dict(mods=mods, phases=phases_of, packet=pk)
     n_img = 0
     for m in mods:
         ims = sorted(by_mod[m], key=lambda x: (x["t"] or datetime.datetime.min, x["stem"]))
@@ -503,32 +511,63 @@ PACKET_COLS = [("traces", "traces", ""), ("psd_traces", "PSD traces", ""), ("psd
                ("read_noise_e", "read noise", "e-"), ("gain", "gain", "ADU/e-")]
 
 
-def packet_html(root, rows):
-    """Traces and noise spectra (level-0 traces, PSD traces; --packet or any trace_* / psd_* input) of a module's CCD
-    rows: the numbers per extension, the verdict and its reasons, the interactive trace / spectrum pages. "" if none."""
-    have = {e: r for e, r in sorted(rows.items()) if "Packets" in (r.get("tools") or {})}
-    if not have:
+def packet_html(root, prows, phase=None):
+    """Traces and noise spectra (level-0 traces, PSD traces) of a module: per phase (None: every phase, with a phase
+    column) and extension the numbers, the verdict and its reasons, the interactive trace / spectrum pages. "" if none."""
+    rows = sorted([r for r in prows or [] if phase is None or (r.get("phase") or 1) == phase],
+                  key=lambda r: (str(r.get("phase") or 1), r["ext"]))
+    if not rows:
         return ""
-    cols = [c for c in PACKET_COLS if any(r["values"].get("packet." + c[0]) is not None for r in have.values())]
-    h = ("<div class='tw'><table><tr><th>extension</th><th>CCD</th><th>verdict</th>"
+    cols = [c for c in PACKET_COLS if any((r.get("values") or {}).get(c[0]) is not None for r in rows)]
+    h = ("<div class='tw'><table><tr>" + ("<th>phase</th>" if phase is None else "") + "<th>extension</th><th>CCD</th><th>verdict</th>"
          + "".join(f"<th>{esc(l)}{f' [{esc(u)}]' if u else ''}</th>" for _, l, u in cols) + "<th>notes</th></tr>")
     links = []
-    for e, r in have.items():
-        t = r["tools"]["Packets"]
-        why = "; ".join(x[2].split("] ", 1)[-1] for x in r.get("reasons") or []
-                        if len(x) > 3 and str(x[3]).startswith("Packets")) or "–"
-        h += (f"<tr><td><span class='dot' style='background:{COLS.get(e, '#888')}'></span>{esc(e)}</td><td>{esc(r.get('ccd') or '')}</td>"
-              f"<td><span class='chip c-{esc(t.get('verdict', 'na'))}'>{esc(t.get('verdict', 'na'))}</span></td>"
-              + "".join(f"<td>{f(r['values'].get('packet.' + k))}</td>" for k, _, _ in cols) + f"<td class='small'>{esc(why)}</td></tr>")
-        for name, href in t.get("reports") or []:
-            if href not in links:
-                links.append(href)
+    for r in rows:
+        v = r.get("verdict", "na")
+        why = "; ".join(x[2] for x in r.get("reasons") or [] if len(x) > 2) or "–"
+        e = r["ext"]
+        h += ("<tr>" + (f"<td>{r.get('phase') or 1}</td>" if phase is None else "")
+              + f"<td><span class='dot' style='background:{COLS.get(e, '#888')}'></span>{esc(e)}</td><td>{esc(r.get('ccd') or '')}</td>"
+              f"<td><span class='chip c-{esc(v)}'>{esc(v)}</span></td>"
+              + "".join(f"<td>{f((r.get('values') or {}).get(k))}</td>" for k, _, _ in cols) + f"<td class='small'>{esc(why)}</td></tr>")
+        for _, href in r.get("links") or []:
+            x = (r.get("phase") or 1, "packet/" + href)
+            if x not in links:
+                links.append(x)
     h += "</table></div>"
-    btn = "".join(f"<a class='btn' href='{root}{esc(x)}'>trace view and noise spectrum{f' ({i + 1})' if len(links) > 1 else ''} →</a>"
-                  for i, x in enumerate(links))
+    btn = "".join(f"<a class='btn' href='{root}{esc(x)}'>trace view and noise spectrum{f' (phase {p})' if phase is None and len(links) > 1 else ''} →</a>"
+                  for p, x in links)
     return (h + (f"<div class='btns'>{btn}</div>" if btn else "")
             + "<div class='muted small'>PSD σ: the noise from the power spectrum of the PSD traces (CDS: after correlated "
               "double sampling); the trace view shows the raw waveform per pixel with the integration windows.</div>")
+
+
+def analyses_html(out, root, m, camp, phase, mods):
+    """the extra analyses (--analysis) of one phase (None: those without a phase): their text, table, plots and files;
+    a file named <module>_... only on its module's pages"""
+    if camp is None or not hasattr(camp, "data"):
+        return ""
+    import analyses as AN
+    h = ""
+    for name, res, d in AN.results(out, camp.data, phase):
+        fs = sorted(x for x in os.listdir(d) if x != "result.json"
+                    and not any(x.startswith(o + "_") for o in mods if o != m))
+        pngs = [os.path.join(d, x) for x in fs if x.endswith(".png")]
+        other = [x for x in fs if not x.endswith(".png")]
+        tb = res.get("table") or {}
+        h += (f"<details><summary>{esc(res.get('title') or name)} <span class='muted small'>({esc(name)}; "
+              f"{res.get('n_inputs', 0)} input(s), {esc(str(res.get('made', ''))[:16].replace('T', ' '))})</span></summary>"
+              + (f"<div class='small' style='color:var(--fail)'>failed: {esc(res['error'])} (logs/analysis_{esc(name)}.log)</div>"
+                 if res.get("error") else "")
+              + "".join(f"<div class='small'>{esc(x)}</div>" for x in res.get("text") or [])
+              + (("<div class='tw'><table><tr>" + "".join(f"<th>{esc(c)}</th>" for c in tb.get("head") or []) + "</tr>"
+                  + "".join("<tr>" + "".join(f"<td>{esc(f(c) if isinstance(c, float) else c)}</td>" for c in r) + "</tr>"
+                            for r in tb.get("rows") or []) + "</table></div>") if tb.get("rows") else "")
+              + thumbs(pngs, out, root)
+              + (("<div class='small'>" + " · ".join(f"<a href='{root}{esc(os.path.relpath(os.path.join(d, x), out))}'>{esc(x)}</a>"
+                                                    for x in other) + "</div>") if other else "")
+              + "</details>")
+    return h
 
 
 def tool_reports(rows):
@@ -577,11 +616,13 @@ def write_module(out, m, ims, per_phase, rows, nav, camp, reviews):
                      + (f"<details><summary>{len(reasons) - 3} more finding(s)</summary><ul class='small'>{more}</ul></details>" if more else "")
                      + "</div>")
     pc = []
-    ntr = [sum(int((r.get("values") or {}).get(f"packet.{k}") or 0) for r in rows.values()) for k in ("traces", "psd_traces")]
+    prows = nav.get("packet", {}).get(m, [])
     for p in (1, 2, 3, "other"):
         dss = per_phase.get(p)
-        if not dss and p == 1 and any(ntr):                 # traces / PSD traces only
-            pc.append(f"<a class='card' style='display:block;color:var(--fg)' href='{safe(m)}_phase1.html'><h3>{esc(PHASES[1])} →</h3>"
+        ntr = [sum(int((r.get("values") or {}).get(k) or 0) for r in prows if (r.get("phase") or 1) == p)
+               for k in ("traces", "psd_traces")]
+        if not dss and any(ntr):                            # traces / PSD traces only
+            pc.append(f"<a class='card' style='display:block;color:var(--fg)' href='{safe(m)}_phase{p}.html'><h3>{esc(PHASES[p])} →</h3>"
                       f"<div class='small'>{ntr[0]} trace(s) · {ntr[1]} PSD trace(s) · no image yet</div></a>")
             continue
         if not dss:
@@ -593,7 +634,7 @@ def write_module(out, m, ims, per_phase, rows, nav, camp, reviews):
         a, b = ims_p[0]["t"], ims_p[-1]["t"]
         pc.append(f"<a class='card' style='display:block;color:var(--fg)' href='{safe(m)}_phase{p}.html'><h3>{esc(PHASES[p])} →</h3>"
                   f"<div class='small'>{len(dss)} dataset(s) · {len(ims_p)} image(s)"
-                  + (f" · {ntr[0]} trace(s) · {ntr[1]} PSD trace(s)" if p == 1 and any(ntr) else "")
+                  + (f" · {ntr[0]} trace(s) · {ntr[1]} PSD trace(s)" if any(ntr) else "")
                   + (f" · {a:%d %b %H:%M} – {b:%d %b %H:%M}" if a and b else "") + "</div><ul class='small muted'>"
                   + "".join(f"<li>{esc(d['label'])}</li>" for d in dss[:4]) + (f"<li>… {len(dss) - 4} more</li>" if len(dss) > 4 else "")
                   + "</ul></a>")
@@ -608,6 +649,7 @@ def write_module(out, m, ims, per_phase, rows, nav, camp, reviews):
             f"<h2>Performance by extension</h2><div class='pc'>{''.join(cards)}</div>"
             f"<h2>Commissioning phases</h2><div class='grid'>{''.join(pc)}</div>"
             f"<h2>Over time</h2><div class='row2' id='tr'></div>"
+            + (f"<h2>Additional analyses (every phase)</h2>{an}" if (an := analyses_html(out, root, m, camp, None, nav["mods"])) else "")
             + review_block()
             + (f"<h2>Reports</h2>{rep_html}" if rep_html else ""))
     td = [dict(t=im["t"].timestamp() * 1000 if im["t"] else None, lab=im["label"], phase=str(im["phase"]),
@@ -635,11 +677,11 @@ COLS = {"EXT1": "#0072B2", "EXT2": "#E69F00", "EXT3": "#009E73", "EXT4": "#CC79A
 
 # ---- phase page ----------------------------------------------------------------------------------------------------
 def composites(out, m):
-    """[(image type label, [png paths], energy rows)] of the Fe-55 composites of a module (every plot: the comparison
-    of the extensions first, then each extension's)"""
+    """[(image type label, [png paths], energy rows)] of the Fe-55 composites of a module (the plots with all four
+    extensions; each extension's own plots stay in the folder)"""
     res = []
     for d in sorted(glob.glob(os.path.join(out, "composite*", "Fe_55_Analysis_Plots", m, "*"))):
-        pngs = sorted(glob.glob(os.path.join(d, "compare", "*.png"))) + sorted(glob.glob(os.path.join(d, "ext*", "*.png")))
+        pngs = sorted(glob.glob(os.path.join(d, "compare", "*.png")))
         rows = []
         es = os.path.join(d, "energy_summary.csv")
         if os.path.isfile(es):
@@ -714,11 +756,13 @@ def write_phase(out, m, p, dss, rows, nav, camp=None):
         dm_html = ("<div class='muted small'>None for this module yet: the median composite of every group of images of one "
                    "size, with hot / cold columns and pixels (the group's Image_4 method; best with >= 6 full-array images). "
                    "Made by <code>--defect-map</code> (on in every <code>--phase</code>).</div>")
-    pk_html = packet_html(root, rows) if rel_tools is None or "packet" in rel_tools else ""
+    pk_html = packet_html(root, nav.get("packet", {}).get(m), p)
+    an_html = analyses_html(out, root, m, camp, p if p != "other" else None, nav["mods"]) if p != "other" else ""
     plots_html = "".join(f"<details><summary>{esc(t)} ({len(ps)})</summary>{thumbs(ps, out, root)}</details>"
                          for t, ps in phase_plots(out, m, p, stems))
-    body = (f"<h1>{esc(m)} · {esc(PHASES[p])}</h1><div class='muted'>{len(dss)} dataset(s) · "
-            f"{sum(len(d['images']) for d in dss)} image(s). A dataset: images of one setting taken in one go.</div>"
+    body = (f"<h1>{esc(m)} · {esc(PHASES[p])}</h1><div class='muted'>"
+            + (f"{len(dss)} dataset(s) · {sum(len(d['images']) for d in dss)} image(s). A dataset: images of one setting "
+               "taken in one go." if dss else "No images in this phase yet.") + "</div>"
             f"<div class='btns'><a class='btn' href='{safe(m)}.html'>← {esc(m)} summary</a>"
             + "".join(f"<a class='btn' href='#{d['id']}'>{esc(d['label'].split(' · ')[0])}</a>" for d in dss) + "</div>"
             f"<div id='dss'></div><div id='cmp'></div>"
@@ -726,6 +770,7 @@ def write_phase(out, m, p, dss, rows, nav, camp=None):
             + f"<h2>Composite images and defect maps</h2>{dm_html}"
             f"<h2>Fe-55 / Am-241 composite (MakeComposite, on the g(n)-corrected clusters when there are)</h2>{comp_html}"
             + (f"<h2>Plots of this phase</h2>{plots_html}" if plots_html else "")
+            + (f"<h2>Additional analyses</h2>{an_html}" if an_html else "")
             + (f"<h2>Reports for this phase</h2>{rep_html}" if rep_html else "")
             + f"<h2>More on this module</h2><div class='btns'>{st_html}</div>"
             + review_block(f"Reviews and notes: {PHASES[p].split(' · ')[0]}"))
@@ -745,7 +790,7 @@ function card(d){const mm=d.means,anyR=EX.some(e=>mm[e]&&mm[e].resolved);if(!any
   ${d.series.length>1?`<div class="row2">${trend(EX.map(e=>({name:e,c:col(e),pts:d.series.filter(q=>q.exts[e]&&q.t).map(q=>({t:q.t,y:q.exts[e].dc_m,lab:q.lab}))})),"Dark current (masked) over the dataset","e-/pix")}${trend(EX.map(e=>({name:e,c:col(e),pts:d.series.filter(q=>q.exts[e]&&q.t).map(q=>({t:q.t,y:q.exts[e].noise,lab:q.lab}))})),"Noise over the dataset","e-")}</div>`:""}
   ${d.fits.length?`<h3>Dark-current fits of the latest image (unmasked | masked)</h3><div class="thumbs">${d.fits.map(x=>`<a href="../${x}"><img src="../${x}" loading="lazy"><div class="cap">${esc(x.split("_").pop().replace(".png",""))}</div></a>`).join("")}</div>`:""}
   <details><summary>Images (${d.images.length})</summary><div class="small">${im}</div></details></div>`;}
-function draw(){document.getElementById("dss").innerHTML=`<h2>Datasets <span class="small muted">histograms: <select id="tg"><option value="masked">masked</option><option value="unmasked">unmasked</option></select></span></h2>`+DS.map(card).join("");
+function draw(){if(!DS.length)return;document.getElementById("dss").innerHTML=`<h2>Datasets <span class="small muted">histograms: <select id="tg"><option value="masked">masked</option><option value="unmasked">unmasked</option></select></span></h2>`+DS.map(card).join("");
  const tg=document.getElementById("tg");tg.value=tag;tg.onchange=()=>{tag=tg.value;draw();};
  if(DS.length>1){const c=document.getElementById("cmp");const u=document.getElementById("unit")?.value||"bin";
   const groups=DS.map((d,i)=>({name:`#${i+1}`,sub:`${d.params.npbin}x${d.params.nsbin} · ${d.params.ndcm} sk`,pts:EX.filter(e=>d.means[e]).map(e=>({y:d.means[e].resolved?unit(d,d.means[e].dc_m):null,e:null,c:col(e),lab:`#${i+1} ${e}`,short:e.replace("EXT","")}))}));
@@ -1003,7 +1048,7 @@ def write_topics(out, m, ims, ds_of, rows, nav, camp):
             illum = g("illumination", f"ccd_{m}_*.png")
             sv = g("skip_variance", "*.png")
             XT = [dict(n=i + 1, label=im["label"], m=im["crosstalk"]) for i, im in enumerate(ims) if im.get("crosstalk")]
-            pk = packet_html(root, rows)
+            pk = packet_html(root, nav.get("packet", {}).get(m))
             body = ("<div id='c1'></div><div class='row2' id='tr'></div><h2>Numbers by image</h2><div id='mt'></div>"
                     + (f"<h2>Traces and noise spectra (level-0 traces, PSD traces)</h2>{pk}" if pk else "")
                     + "<h2>Crosstalk between the CCDs</h2><div id='xt'></div>"
