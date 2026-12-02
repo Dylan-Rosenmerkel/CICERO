@@ -1,17 +1,16 @@
-"""The campaign pages (campaign/*.html, in the layout of the home / module pages), which replace the older all-CCDs
-overview, and the move of the older pages to legacy/.
+"""The campaign pages (campaign/*.html, in the layout of the home / module pages): every CCD of the campaign.
 
   campaign/index.html          every module × extension: verdict, the tools' letters, noise, gain, dark current;
                                click -> the module page; reviews of the whole campaign
   campaign/attention.html      every fail and warning, per module and extension, with the module and phase pages
   campaign/distributions.html  any number over all CCDs (by module, one point per extension; median; the limits)
   campaign/numbers.html        every number of every CCD: sections, filter, sort, CSV
-  campaign/studies.html        the studies that cover several modules: scan / stability, correlated noise, skip
-                               variance, illumination, the dark-current series report
-  campaign/criteria.html       the limits of the verdicts, the definitions, the runs, the older pages (legacy/)
+  campaign/studies.html        the studies that cover several modules (their tables, plots and CSV files): scan /
+                               stability, correlated noise, skip variance, illumination, the dark-current series report
+  campaign/criteria.html       the limits of the verdicts, the definitions, the runs
 
-legacy/: the older pages (overview.html and the tools' / studies' index.html), still made by every run and moved here
-with a <base> so their links still work; the old addresses redirect to the new pages.
+remove_old: the pages of earlier CICERO versions in a campaign folder (overview.html, the tools' / studies' index.html,
+legacy/) are deleted when the pages are made again.
 """
 import glob
 import json
@@ -24,9 +23,8 @@ from site_pages import esc, f, safe, natural, EXTS
 
 CTABS = [("index", "Overview"), ("attention", "Needs attention"), ("distributions", "Distributions"),
          ("numbers", "All numbers"), ("studies", "Studies"), ("criteria", "Criteria")]
-LEGACY = ["dc_fits", "images", "packet", "dc_series", "defects", "sr", "tracks", "scan", "skip_variance",
-          "correlated_noise", "illumination", "hist"]
-STUB = "<!-- CICERO: moved to legacy/ -->"
+OLD = ["dc_fits", "images", "packet", "dc_series", "defects", "sr", "tracks", "scan", "skip_variance",
+       "correlated_noise", "illumination", "hist"]          # folders that had an index.html page in earlier versions
 MAIN = [("main.noise", "read noise", "e-"), ("main.gain", "gain", "ADU/e-"), ("main.dc", "dark current (latest image)", "e-/pix/day")]
 
 
@@ -42,7 +40,7 @@ def bar(label):
                      + ([(label, None)] if label != "Overview" else []))
 
 
-def write(out, ccd_rows, data, mods, camp, legacy_pages):
+def write(out, ccd_rows, data, mods, camp):
     """write campaign/*.html; data: campaign_index's page data (fields, criteria, definitions)"""
     d = os.path.join(out, "campaign")
     os.makedirs(d, exist_ok=True)
@@ -102,33 +100,47 @@ def write(out, ccd_rows, data, mods, camp, legacy_pages):
     # studies
     put("studies", "Studies", "<h1>Studies over several modules</h1>" + studies_html(out), "")
     # criteria
-    put("criteria", "Criteria", criteria_html(data, metrics, fields, legacy_pages), "")
+    put("criteria", "Criteria", criteria_html(data, metrics, fields), "")
     return len(CTABS)
 
 
+STUDIES = [("scan", "Scan / stability (--scan): numbers against header values or time", "scan.csv"),
+           ("correlated_noise", "Correlated noise between channels and modules (--correlated-noise)", "pairs.csv"),
+           ("skip_variance", "Skip variance against NDCMPRE (--skip-variance)", "skip_variance.csv"),
+           ("illumination", "Illumination (--illumination)", None)]
+
+
 def studies_html(out):
-    def g(*pat):
-        return sorted(glob.glob(os.path.join(out, *pat)))
-    S = [("Scan / stability (--scan): numbers against header values or time", g("scan", "*.png"), "scan/scan.csv"),
-         ("Correlated noise between modules (--correlated-noise)", g("correlated_noise", "synchro_*.png"), "correlated_noise/pairs.csv"),
-         ("Skip variance against NDCMPRE (--skip-variance)", g("skip_variance", "*.png"), "skip_variance/skip_variance.csv"),
-         ("Illumination, whole array (--illumination)", g("illumination", "array.png"), None)]
     h = ""
-    for t, ps, csv in S:
-        if not ps:
+    for k, t, csv in STUDIES:
+        sj = os.path.join(out, k, "study.json")
+        pngs = sorted(glob.glob(os.path.join(out, k, "*.png")))
+        if not os.path.isfile(sj):              # made by an earlier version: its plots
+            if pngs:
+                h += (f"<h2>{esc(t)}</h2>" + (f"<div class='small'><a href='../{k}/{csv}'>{esc(csv)}</a></div>"
+                                              if csv and os.path.isfile(os.path.join(out, k, csv)) else "")
+                      + f"<details><summary>Plots ({len(pngs)})</summary>{SP.thumbs(pngs, out, '../')}</details>")
             continue
-        h += (f"<details open><summary>{esc(t)} ({len(ps)})</summary>"
-              + (f"<div class='small'><a href='../{csv}'>{esc(os.path.basename(csv))}</a></div>" if csv and os.path.isfile(os.path.join(out, csv)) else "")
-              + SP.thumbs(ps, out, "../") + "</details>")
+        st = json.load(open(sj))
+        fix = lambda x: re.sub(r"""((?:src|href)=['"])(?![a-z]+:|/|#|\.\./)""", rf"\g<1>../{k}/", x)   # paths: from campaign/
+        body = "".join(f"<div class='small muted'>{esc(x)}</div>" for x in st.get("intro") or [])
+        if csv and os.path.isfile(os.path.join(out, k, csv)):
+            body += f"<div class='small'><a href='../{k}/{csv}'>{esc(csv)}</a></div>"
+        body += "".join(f"<details><summary>{esc(a)}</summary><div class='tw study'>{fix(b)}</div></details>"
+                        for a, b in st.get("sections") or [])
+        h += f"<h2>{esc(t)}</h2>{body}"
     pdf = os.path.join(out, "dc_series", "dc_report.pdf")
     if os.path.isfile(pdf):
-        h += "<details open><summary>Dark-current series (--dc-series)</summary><div class='small'><a href='../dc_series/dc_report.pdf'>report (PDF)</a>" \
+        h += "<h2>Dark-current series (--dc-series)</h2><div class='small'><a href='../dc_series/dc_report.pdf'>report (PDF)</a>" \
              + (" · <a href='../dc_series/dc_series.csv'>dc_series.csv</a>" if os.path.isfile(os.path.join(out, "dc_series", "dc_series.csv")) else "") \
-             + " · each module's series is on its Dark current tab</div></details>"
-    return h or "<div class='muted'>No study over several modules yet (--scan, --correlated-noise, --skip-variance, --illumination).</div>"
+             + " · each module's series is on its Dark current tab</div>"
+    return (h + "<style>.study img{max-width:100%;border:1px solid var(--line);border-radius:6px;margin:6px 0}"
+            ".study .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:10px}"
+            ".study .warn{color:var(--warn,#b26b00);font-weight:600}.study .fail{color:var(--fail,#b3261e);font-weight:600}</style>"
+            if h else "<div class='muted'>No study over several modules yet (--scan, --correlated-noise, --skip-variance, --illumination).</div>")
 
 
-def criteria_html(data, metrics, fields, legacy_pages):
+def criteria_html(data, metrics, fields):
     c = data.get("criteria") or {}
     h = (f"<h1>Criteria and definitions</h1><div class='muted'>{esc(c.get('name') or '')} · version {esc(c.get('version') or '–')}</div>"
          + (f"<p class='small'>{esc(c.get('note'))}</p>" if c.get("note") else ""))
@@ -145,40 +157,23 @@ def criteria_html(data, metrics, fields, legacy_pages):
     if runs:
         h += (f"<details><summary>Runs of this campaign ({len(runs)})</summary><div class='small'>"
               + "".join(f"<p><b>{esc(a)}</b>: <code>{esc(b)}</code></p>" for a, b in runs) + "</div></details>")
-    if legacy_pages:
-        h += ("<h2>Older pages</h2><div class='small muted'>The previous layout, kept for reference (everything is on the new pages): "
-              + " · ".join(f"<a href='../{esc(p)}'>{esc(l)}</a>" for l, p in legacy_pages) + "</div>")
     return h
 
 
-# ---- the older pages -> legacy/ -------------------------------------------------------------------------------------
-def move_legacy(out):
-    """move overview.html and the tools' / studies' index.html to legacy/ (a <base> keeps their links working; the old
-    address gets a redirect to the new pages); returns [(label, path)] of the pages in legacy/"""
-    L = os.path.join(out, "legacy")
-    moves = [("overview.html", "legacy/overview.html", "../", "every CCD (old overview)", "campaign/index.html")] + [
-        (f"{k}/index.html", f"legacy/{k}/index.html", f"../../{k}/", k.replace("_", " "), "campaign/index.html") for k in LEGACY]
-    done = []
-    for src, dst, base, label, new in moves:
-        s, t = os.path.join(out, src), os.path.join(out, dst)
-        if os.path.isfile(s) and STUB not in open(s, errors="replace").read(4096):
-            os.makedirs(os.path.dirname(t), exist_ok=True)
-            h = open(s, errors="replace").read()
-            for k in LEGACY:                          # the overview's links to the other older pages: their new place
-                h = h.replace(f'"{k}/index.html', f'"legacy/{k}/index.html').replace(f"'{k}/index.html", f"'legacy/{k}/index.html")
-            h = re.sub(r"<head>", f"<head><base href='{base}'>{ANCHORS}", h, count=1, flags=re.I)   # '#x' links stay in the page
-            open(t, "w").write(h)
-            up = "../" * src.count("/")
-            open(s, "w").write(f"<!doctype html>{STUB}<meta charset='utf-8'><meta http-equiv='refresh' content='0; url={up}{new}'>"
-                               f"<a href='{up}{new}'>moved: the new pages</a> · <a href='{up}{dst}'>the older page</a>")
-        if os.path.isfile(t):
-            done.append((label, dst))
-    return done
+# ---- pages of earlier versions --------------------------------------------------------------------------------------
+def remove_old(out):
+    """delete the pages earlier CICERO versions made (overview.html, the tools' / studies' index.html, legacy/);
+    returns how many were removed"""
+    n = 0
+    for p in [os.path.join(out, "overview.html")] + [os.path.join(out, k, "index.html") for k in OLD]:
+        if os.path.isfile(p):
+            os.remove(p)
+            n += 1
+    if os.path.isdir(os.path.join(out, "legacy")):
+        shutil.rmtree(os.path.join(out, "legacy"))
+        n += 1
+    return n
 
-
-ANCHORS = ("<script>document.addEventListener('click',e=>{const a=e.target.closest&&e.target.closest(\"a[href^='#']\");if(!a)return;"
-           "e.preventDefault();const t=document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1)));if(t)t.scrollIntoView();"
-           "history.replaceState(null,'',location.pathname+a.getAttribute('href'));},true);</script>")
 
 GRID_JS = r"""
 const by={};R.forEach(r=>by[r.module+" "+r.ext]=r);const exs=["EXT1","EXT2","EXT3","EXT4"];

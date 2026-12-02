@@ -156,20 +156,13 @@ class Campaign(unittest.TestCase):
             for t in ("images", "packet", "dc_series", "defects", "sr"):
                 self.assertIn("metrics", crit[t])
 
-    def test_overview_page(self):
+    def test_overview_views(self):
+        """A tool's rows go into the campaign data only (no page of their own)."""
         self.CA.ACTIVE = None
-        with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "o", "index.html")
-            row = dict(module="DM01", acm=101, ext="EXT1", ccd="CCD_A", verdict="warn", values=dict(noise=0.25),
-                       reasons=[["warn", "noise", "noise 0.25 > 0.2", "noise"]], levels=dict(noise="warn"))
-            self.CA.write_overview(path, dict(title="t", criteria=dict(metrics=dict(noise=dict(label="noise", warn=0.2))),
-                                              views=[dict(name="v", ccds=[row])]))
-            with open(path) as fh:
-                page = fh.read()
-            self.assertIn('"module":"DM01"', page)
-            self.assertNotIn("__DATA__", page)
-            self.assertNotIn("__REVIEW", page)
-            self.assertIn('<script src="reviews.js">', page)      # no campaign: next to the page
+        row = dict(module="DM01", acm=101, ext="EXT1", ccd="CCD_A", verdict="warn", values=dict(noise=0.25),
+                   reasons=[["warn", "noise", "noise 0.25 > 0.2", "noise"]], levels=dict(noise="warn"))
+        v = self.CA.overview_views(dict(views=[dict(name="v", ccds=[row])], review=dict(tool="packet")))
+        self.assertEqual(v[0]["ccds"][0]["module"], "DM01")
 
     def test_review_paths(self):
         """Every page finds the campaign's reviews.js from where it is."""
@@ -206,7 +199,7 @@ class Campaign(unittest.TestCase):
             # the campaign index: the newest data set gives the CCD's verdict
             v[0]["ccds"][0].update(verdict="pass", reasons=[])
             v[1]["ccds"][0].update(verdict="fail", reasons=[["fail", "noise", "old noise", "noise"]])
-            idx = CA.campaign_index(c, {"packet": ("packet/index.html", v)}, os.path.join(c.root, "index.html"), {})
+            idx = CA.campaign_index(c, {"packet": v}, {})
             self.assertEqual(idx[0]["verdict"], "pass")
 
 
@@ -435,7 +428,7 @@ class Histograms(unittest.TestCase):
             rows = open(os.path.join(d, "img_EXT1_clusters_5-7.csv")).read().splitlines()
             self.assertTrue(rows[1].startswith("# binning: knuth"))
             self.assertEqual(sum(int(r.split(",")[2]) for r in rows[3:]), it["n"])
-            self.assertIn("img_EXT1_clusters_5-7", open(os.path.join(d, "index.html")).read())
+            self.assertFalse(os.path.exists(os.path.join(d, "index.html")))          # shown on the site pages
 
 
 
@@ -654,22 +647,30 @@ class SitePages(unittest.TestCase):
         self.assertTrue(d[0]["label"].startswith("14 Dec 2026 10:00 – 11:00 · 2 images"))
         self.assertNotIn("i1", d[0]["label"])                               # labelled by time and parameters only
 
-    def test_older_pages_move_to_legacy(self):
+    def test_pages_of_earlier_versions_removed(self):
         import site_campaign as SC
         with tempfile.TemporaryDirectory() as d:
-            os.makedirs(os.path.join(d, "tracks"))
-            open(os.path.join(d, "overview.html"), "w").write("<html><head></head><a href='tracks/index.html'>t</a></html>")
-            open(os.path.join(d, "tracks", "index.html"), "w").write("<html><head></head><img src='a.png'></html>")
-            done = SC.move_legacy(d)
-            self.assertEqual(sorted(p for _, p in done), ["legacy/overview.html", "legacy/tracks/index.html"])
-            ov = open(os.path.join(d, "legacy", "overview.html")).read()
-            self.assertIn("<base href='../'>", ov)                            # its links resolve from the campaign folder
-            self.assertIn("legacy/tracks/index.html", ov)                     # and point to the other older pages
-            self.assertIn("<base href='../../tracks/'>", open(os.path.join(d, "legacy", "tracks", "index.html")).read())
-            stub = open(os.path.join(d, "tracks", "index.html")).read()
-            self.assertIn(SC.STUB, stub)
-            self.assertIn("../campaign/index.html", stub)                    # the old address leads to the new pages
-            self.assertEqual(len(SC.move_legacy(d)), 2)                       # a second build keeps the older pages
+            for p in ("overview.html", "tracks/index.html", "legacy/overview.html", "tracks/widths_a.png"):
+                os.makedirs(os.path.dirname(os.path.join(d, p)), exist_ok=True)
+                open(os.path.join(d, p), "w").write("x")
+            self.assertEqual(SC.remove_old(d), 3)
+            self.assertEqual(sorted(os.listdir(d)), ["tracks"])
+            self.assertEqual(os.listdir(os.path.join(d, "tracks")), ["widths_a.png"])   # the study's plots stay
+            self.assertEqual(SC.remove_old(d), 0)
+
+    def test_traces_section(self):
+        """Traces / PSD traces (packet rows) get their section: numbers per extension and the trace / spectrum page."""
+        rows = {"EXT1": dict(ccd="CCD_D", values={"packet.psd_sigma_adu": 41.4, "packet.traces": 1, "packet.psd_traces": 1},
+                             reasons=[["warn", "trace", "[Packets] trace t.RJ45: quality off", "Packets: trace quality"]],
+                             tools={"Packets": dict(verdict="warn", reasons=[], reports=[["EXT1: full report", "packet/A.html"]])}),
+                "EXT2": dict(ccd="CCD_E", values={}, reasons=[], tools={})}
+        import site_pages as SP
+        h = SP.packet_html("../", rows)
+        self.assertIn("41.4", h)
+        self.assertIn("../packet/A.html", h)
+        self.assertIn("trace t.RJ45: quality off", h)
+        self.assertNotIn("EXT2", h)
+        self.assertEqual(SP.packet_html("../", {"EXT2": rows["EXT2"]}), "")
 
     def test_viewer_png_and_lut(self):
         import numpy as np

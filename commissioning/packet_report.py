@@ -478,7 +478,7 @@ def render(items, out_dir, mods_of, n_files=None, classes=None):
         path = os.path.join(pdir, rid + ".html")
         nfiles = len({f[1] for it in its for f in it[5]})
         write_page(path, rid, f"{name} · {len(its)} CCD(s)",
-                   f"commissioning packet report (run_CICERO --packet), {nfiles} file(s)", tabs, ccd_list, back="index.html",
+                   f"commissioning packet report (run_CICERO --packet), {nfiles} file(s)", tabs, ccd_list,
                    tool="packet", module=module, stamp=f"{nfiles} file(s) "
                    + hashlib.sha1("\n".join(sorted({f[1] for it in its for f in it[5]})).encode()).hexdigest()[:10])
         for r in ov:
@@ -486,7 +486,6 @@ def render(items, out_dir, mods_of, n_files=None, classes=None):
                 r["page"] = rid + ".html"
         lines.append(f"  {rid}: CCDs {', '.join(c['label'] for c in ccd_list)}; {', '.join(t['label'] for t in tabs)}  "
                      f"({os.path.getsize(path) / 1e6:.1f} MB)")
-    lines.append(f"  overview: {os.path.join(pdir, 'index.html')}")
     return lines, ov
 
 
@@ -520,7 +519,7 @@ FIELDS = {"read_noise_e": ("read noise (image with the most skips)", "e-"), "gai
           "traces": ("traces", ""), "psd_traces": ("PSD traces", ""), "images": ("images", "")}
 
 
-def overview(camp, rows, crit, path, back, expect_resolved=True):
+def overview(camp, rows, crit, expect_resolved=True):
     """packet/index.html: the module x CCD overview of the packets. Returns the view."""
     import campaign as CA
     sec = CA.section(crit, "packet")
@@ -545,8 +544,8 @@ def overview(camp, rows, crit, path, back, expect_resolved=True):
         files = r.pop("files", [])
         r["history"] = dict(head=["file"], rows=[[f] for f in files]) if files else None
     view = dict(name="commissioning packets", ccds=rows)
-    views_out = CA.write_overview(path, dict(
-        title="Commissioning packets", sub=CA.sub_line(camp), back=back, criteria=sec,
+    views_out = CA.overview_views(dict(
+        title="Commissioning packets", sub=CA.sub_line(camp), criteria=sec,
         fields={k: dict(label=a, unit=b) for k, (a, b) in FIELDS.items()},
         sections=[["Noise", ["read_noise_e", "noise_single_adu", "psd_sigma_adu", "psd_sigma_cds_adu"]],
                   ["Fit", ["gain", "dc_e_per_pix", "resolved_image", "resolved_skips", "single_image"]],
@@ -616,8 +615,10 @@ def write_page(path, rid, title, ident, tabs, ccds=None, back=None, tool="packet
             tb["flagged"] = flagged(list(tb.get("numbers") or []) + nums_of(tb.get("data")))
     for c in ccds or []:
         c["flagged"] = [tb["label"] for tb in tabs if c["key"] in tb.get("flagged_ccds", [])]
-    page = dict(report_id=rid, title=title, ident=ident, tabs=tabs, ccds=ccds, back=back,
-                review=CA.review_context(path, tool, module=module, dataset=dataset or None, stamp=stamp))
+    review = CA.review_context(path, tool, module=module, dataset=dataset or None, stamp=stamp)
+    if back is None:                        # the module's page of the site (else the home page)
+        back = review["root"] + (f"modules/{re.sub(r'[^A-Za-z0-9_.@-]+', '_', module)}.html" if module else "index.html")
+    page = dict(report_id=rid, title=title, ident=ident, tabs=tabs, ccds=ccds, back=back, review=review)
     body = json.dumps(page, separators=(",", ":")).replace("</", "<\\/")
     body = re.sub(r"(?<=[:,\[])(-?Infinity|NaN)(?=[,\]}])", "null", body)     # JSON has no NaN
     with open(os.path.join(HERE, "packet_report_template.html")) as fh:
@@ -625,36 +626,3 @@ def write_page(path, rid, title, ident, tabs, ccds=None, back=None, tool="packet
     with open(path, "w") as fh:
         fh.write(CA.page_scripts(template, page["review"]["root"]).replace("__TITLE__", html.escape(title)).replace("__DATA__", body))
     return os.path.getsize(path)
-
-
-def write_index(pdir, rows, title="Commissioning packet: module reports"):
-    """<dir>/index.html: one row per report (module)."""
-    tr = []
-    for module, acm, ext, ccd, fname, tabs, nums, size, flags in rows:
-        n = " · ".join(html.escape(f"{k}: {v}") for k, v, *_ in nums)
-        fl = (f"<span class='fl'>{html.escape(', '.join(flags))}</span>" if flags else "ok")
-        tr.append(f"<tr><td>{html.escape(module)}</td><td>{acm}</td><td>{f'EXT{ext}' if isinstance(ext, int) else html.escape(str(ext))}</td><td>{html.escape(str(ccd))}</td>"
-                  f"<td><a href='{html.escape(fname)}'>open</a></td><td>{fl}</td><td>{html.escape(', '.join(tabs))}</td>"
-                  f"<td>{n}</td><td>{size / 1e6:.1f} MB</td></tr>")
-    page = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{html.escape(title.split(':')[0])}</title><style>
-:root{{--bg:#fff;--fg:#1d1d1f;--line:#d8d8dc;--muted:#6b6b70}}
-@media (prefers-color-scheme: dark){{:root:not([data-theme="light"]){{--bg:#16171a;--fg:#e8e8ea;--line:#34353a;--muted:#a0a0a8}}}}
-:root[data-theme="dark"]{{--bg:#16171a;--fg:#e8e8ea;--line:#34353a;--muted:#a0a0a8}}
-body{{background:var(--bg);color:var(--fg);font:14px -apple-system,Segoe UI,Helvetica,Arial,sans-serif;margin:16px}}
-table{{border-collapse:collapse;width:100%}}td,th{{border-bottom:1px solid var(--line);padding:5px 12px 5px 0;text-align:left;vertical-align:top}}
-th{{cursor:pointer;user-select:none}}th:hover{{color:#2a6fdb}}a{{color:#2a6fdb}}.fl{{color:#c0392b;font-weight:600}}
-input{{font-size:14px;padding:5px 8px;width:min(420px,100%);margin:6px 0 12px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px}}
-.muted{{color:var(--muted);font-size:13px}}
-</style></head><body><h1 style="font-size:19px">{html.escape(title)}</h1>
-<p class="muted">{len(rows)} report(s). Type to filter (module, ACM, CCD, ...); click a column title to sort. "flags": tabs with a number outside the usual range.</p>
-<input id="q" placeholder="filter, e.g. DM24 or 101 or CCD_A">
-<table id="t"><thead><tr><th>module</th><th>ACM</th><th>ext</th><th>CCDs</th><th>report</th><th>flags</th><th>tabs</th><th>summary</th><th>size</th></tr></thead>
-<tbody>{''.join(tr)}</tbody></table>
-<script>
-const q=document.getElementById("q"),tb=document.querySelector("#t tbody");
-q.oninput=()=>{{const s=q.value.toLowerCase();for(const r of tb.rows)r.style.display=r.textContent.toLowerCase().includes(s)?"":"none";}};
-document.querySelectorAll("#t th").forEach((th,k)=>{{let up=true;th.onclick=()=>{{const rs=[...tb.rows];rs.sort((a,b)=>{{const x=a.cells[k].textContent,y=b.cells[k].textContent,nx=parseFloat(x),ny=parseFloat(y);return (isNaN(nx)||isNaN(ny)?x.localeCompare(y):nx-ny)*(up?1:-1);}});up=!up;rs.forEach(r=>tb.appendChild(r));}};}});
-</script></body></html>"""
-    with open(os.path.join(pdir, "index.html"), "w") as fh:
-        fh.write(page)

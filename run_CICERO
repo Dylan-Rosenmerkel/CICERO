@@ -10,10 +10,9 @@ is in this folder (engine/, clustering/, commissioning/).
 
 Every run is a campaign (commissioning/campaign.py): a new folder (CICERO_<run name>/), or with --campaign DIR a
 folder that grows packet by packet. An input already in the campaign (same path, size and modification time) is not
-processed again; each run processes the new inputs, keeps their results (records/), rebuilds the pages of the tools
-it was given from everything the campaign holds (the other tools keep theirs; --refresh-all rebuilds all), and the
-campaign overview (index.html) of every tool. Without --campaign a run is on its own (a fresh folder with only its
-inputs and tools), as before. Verdicts (pass / warn / fail) come from the criteria file the
+processed again; each run processes the new inputs, keeps their results (records/), and makes the pages again from
+everything the campaign holds (index.html -> modules/ -> image/; campaign/). Without --campaign a run is on its own
+(a fresh folder with only its inputs and tools). For the commissioning: --phase 1|2|3 --campaign DIR on every run. Verdicts (pass / warn / fail) come from the criteria file the
 campaign keeps (criteria.json; --criteria FILE to replace it, which re-judges everything without new fits).
 
 What happens (one function each, called in order by main()):
@@ -22,8 +21,8 @@ What happens (one function each, called in order by main()):
                         environment that has them (the damic environment)
   raw_inputs            level-0 traces -> L0/ (decoded, checked, plotted); level-1 images -> L1/ FITS images with N
                         skips, which join the images
-  packet_traces         level-0 traces / PSD traces -> records/packet/ (new ones only) -> the packet pages (trace view,
-                        noise spectrum), with or without --packet
+  packet_traces         level-0 traces / PSD traces -> records/packet/ (new ones only) -> Phase 1 "Traces and noise
+                        spectra" and the packet pages (trace view, noise spectrum), with or without --packet
   to_process            the images not yet in the campaign (or changed, or missing a part a tool asks for)
   front_end             characterise every image and CCD before anything is fitted (engine/characterise.py): data form
                         (skip-resolved raw files are compressed first), geometry, dead / quiet channels, first-column
@@ -35,10 +34,10 @@ What happens (one function each, called in order by main()):
                         cluster files in panaSKImg's format -> root/ (and root_gaincorr*/), and the image's record:
                         CCD metrics (commissioning/ccd_metrics.py), fit cards, packet / SR parts -> records/images*/
   composite             --composite: MakeComposite_Fe55_Clusters_Extensions.cc on the cluster files of this run
-  render_all            from every record of the campaign: images/ (fits and CCD quality), packet/, dc_series/,
-                        defects/ (only groups with a new image are made again), sr/; one overview page per tool
-                        (<tool>/index.html: module x CCD grid, what needs attention, distributions, table, criteria)
-                        and index.html (every tool per CCD)
+  render_all            from every record of the campaign: each tool's verdicts per CCD (images, packet, dc_series,
+                        defects, sr) and its module reports (packet/, dc_series/, defects/ (only groups with a new
+                        image are made again), sr/); then the pages (commissioning/site_pages.py, site_campaign.py):
+                        index.html, modules/ (summary, phases, topic tabs), image/, campaign/
   summary               summary.txt, fit_quality.csv, native_summary.json, characterisation/<image>.json
 
 Clustering (--clusterer auto, the default), chosen per CCD after calibration and before clustering
@@ -240,6 +239,8 @@ is), cluster ROOT files in panaSKImg's format, commissioning reports; all in CIC
 
 SHORT_EPILOG = """\
 examples:
+  run_CICERO phase1.txt --phase 1 --campaign DIR --module-list modules.csv    commissioning (traces, PSD, images)
+  run_CICERO phase2.txt --phase 2 --campaign DIR                              (--phase 3 likewise)
   run_CICERO images.txt                          fits and clusters (clusterer auto)
   run_CICERO images.txt --gain-correction --composite --module-list modules.csv
   run_CICERO packet.txt --packet --module-list modules.csv
@@ -251,16 +252,19 @@ HELP_EPILOG = """\
 inputs (one file or a .txt list, one path per line, relative to the .txt; # comments; any order):
   avg_*.fits, .fits.bz2, .fz, .fits.gz   averaged images (any size, binning, number of skips); skip-resolved raw
                                          FITS files are compressed first (mean over the skips, --skip-start K)
-  trace_* / psd_* .RJ45ADCDATA<ch>       level-0 traces: decoded, checked, plotted -> L0/; trace / PSD pages -> packet/
+  trace_* / psd_* .RJ45ADCDATA<ch>       level-0 traces: decoded, checked, plotted -> L0/; Phase 1 "Traces and noise
+                                         spectra" (module page, Noise tab) -> trace view / noise spectrum (packet/)
   *_L1_*.RJ45ADCDATA0..3 (+ .meta)       level-1 images, binned or not: one FITS image per --l1-skips N -> L1/,
                                          then through the pipeline; noise vs N, fits side by side, diagnostics
 
 output (CICERO_<run name>/, <run name> = image or .txt name; or the --campaign folder):
   index.html                   open first: every module and CCD at a glance -> module pages (phase tabs; dark current,
-                               clusters & gain, noise, defects, images tabs) -> image pages
+                               clusters & gain, noise, defects, images tabs) -> image pages. Sections that unfold
+                               start closed; click to open
   campaign/                    every CCD: grid, needs attention, distributions, all numbers (CSV), studies, criteria
   modules/, image/             the module pages and their tabs; one page per image (ds9-like viewer, fits, zoom-ins)
-  packet/, dc_series/, defects/, sr/   each tool's module reports; legacy/: the older overview pages
+  packet/, dc_series/, defects/, sr/   each tool's interactive module reports (opened from the module pages)
+  dc_fits/, hist/, tracks/, scan/, ...  plots, CSV and study.json files the pages show
   summary.txt                  verdict counts, fits per CCD, the clustering chain of every CCD and why, every run
   campaign.json, criteria.json, records/   the campaign: inputs and runs, the criteria, the kept results
   modules.csv                  the campaign's module list (the last --module-list), used by every later run
@@ -309,27 +313,37 @@ clustering (--clusterer; default auto):
   files (gain-corrected ones with --gain-correction). Module names: --module-list, --module ACM=NAME, a
   ..._DMa_DMb_DMc_... data folder, else ACM<id>. Macro: --composite-macro or $MAKECOMPOSITE_MACRO.
 
+commissioning phases (--phase N; options given yourself win; not with --packet):
+  every phase    --clusterer agmx --gain-correction --composite --defect-map
+  --phase 1      basic tests of the modules (traces, PSD traces, first images): + --tracks --correlated-noise
+                 --skip-variance --scan auto
+  --phase 2      dark current: + --dc-series --scan time          (SR images: add --sr)
+  --phase 3      optimisation for the science run: + --scan auto --tracks
+  The images of a run land on that phase's pages; traces and PSD traces on Phase 1. docs/COMMISSIONING_PLAN.md: the
+  command and the page for every step.
+
 commissioning tools:
-  --packet       the list is a commissioning packet (traces, PSD traces, images, L1 files): one interactive page
-                 per module (packet/), no clustering
+  --packet       the list is a commissioning packet (traces, PSD traces, images, L1 files): one interactive report
+                 per module (packet/) only; no fits, no clustering, no --phase
   --dc-series    dark current over the series (dc_series/: dc_report.pdf, dc_series.csv, pages)
   --defect-map   median composites per module and image size, column and hot / cold pixel defects (defects/)
   --sr           serial-register images: streaks along a read (sr/)
   Add --no-clusters when no cluster files are needed (much faster). The pages work offline (double-click).
 
-campaign (--campaign DIR): give each new packet (or list) with the same --campaign DIR and the tools it is for:
-    run_CICERO packet_DM01.txt --packet --campaign ~/comm/LSM2026 --module-list modules.csv
-    run_CICERO series_day3.txt --dc-series --campaign ~/comm/LSM2026
+campaign (--campaign DIR): give each new list with the same --campaign DIR and its phase (or the tools it is for):
+    run_CICERO day1.txt --phase 1 --campaign ~/comm/LSM2026 --module-list modules.csv
+    run_CICERO series_day3.txt --phase 2 --campaign ~/comm/LSM2026
   Only new or changed inputs are processed; an input given again with another tool gets only that tool's part
-  (e.g. its packet viewer or serial-register streaks). The pages of the tools of this run (dark-current series,
-  defect groups with a new image, serial-register, packet pages, the images overview when images were processed) are
-  rebuilt from the kept records; the other tools keep their pages, and index.html combines all of them.
+  (e.g. its packet viewer or serial-register streaks). The reports of the tools of this run (dark-current series,
+  defect groups with a new image, serial-register, packet pages) are made again from the kept records, the other
+  tools keep theirs, and every page (index.html, modules/, image/, campaign/) is made again from all of them.
+  Pages of an older CICERO layout (overview.html, legacy/, <tool>/index.html) are deleted.
   --refresh-all rebuilds every tool; --reprocess processes the given inputs again; --criteria FILE replaces the
   limits (all pages re-judged). Without --campaign, a run stands alone: a fresh folder with only its inputs and tools. Run-pooled dark charge
   (few-electron finder), --gain-correction curves and --composite use the images of the current run only.
 
-reviews: every page has a review box (overviews: per CCD; module reports: per tab, for the whole module or one
-  CCD): a name, a status (approved / concern / rejected / note) and a comment. A review shows on the page at once and
+reviews: every page has a review box (module, phase, topic, image and campaign pages; module reports: per tab, for
+  the whole module or one CCD): a name, a status (approved / concern / rejected / note) and a comment. A review shows on the page at once and
   is saved into DIR/reviews.js, which every page shows, through the review helper: a small local web server for the
   folder that run_CICERO starts in the background after every run (it stops after 12 h without use; on another
   computer: run_CICERO --campaign DIR, no INPUT). Pages opened by double-click save through it too, in any
@@ -339,10 +353,10 @@ reviews: every page has a review box (overviews: per CCD; module reports: per ta
 
 data sets (--dataset NAME): a module measured more than once (a second packet after a repair, a second cooldown's
   dark-current run, ...): give each its name, e.g.
-    run_CICERO packet_DM01_retest.txt --packet --dataset retest --campaign ~/comm/LSM2026
-    run_CICERO cooldown2.txt --dc-series --dataset cooldown2 --campaign ~/comm/LSM2026
-  Each data set of a module gets its own report (<module>@<data set>_...html) and its own view in the tool's overview
-  (newest first); the campaign overview shows the newest data set of every CCD and links to all of them. Inputs
+    run_CICERO day1_retest.txt --phase 1 --dataset retest --campaign ~/comm/LSM2026
+    run_CICERO cooldown2.txt --phase 2 --dataset cooldown2 --campaign ~/comm/LSM2026
+  Each data set of a module gets its own report (<module>@<data set>_...html); the newest data set gives the CCD's
+  verdict. Inputs
   without --dataset form the default data set (and keep the data set they were given before).
 
 module names (--module-list FILE): one line per ACM (or per CCD), comma / tab / space separated:
@@ -402,8 +416,8 @@ def build_parser(full=False):
     g = ap.add_argument_group("campaign (data arriving packet by packet)")
     g.add_argument("--campaign", metavar="DIR", default=None,
                    help="add this input to the campaign folder DIR (made on first use): only inputs not yet in it (or "
-                        "changed) are processed; the pages of this run's tools and the campaign overview are rebuilt "
-                        "from everything it holds. Without it, the run is on its own (a fresh folder)")
+                        "changed) are processed; the pages are made again from everything it holds. Without it, the "
+                        "run is on its own (a fresh folder)")
     g.add_argument("--criteria", metavar="FILE", default=None,
                    help="pass / warn / fail limits (JSON, see commissioning/criteria_default.json); kept in the campaign "
                         "(criteria.json) and used for every page; a new file re-judges everything without new fits")
@@ -411,8 +425,7 @@ def build_parser(full=False):
                    help="process the inputs again even if the campaign already has them")
     g.add_argument("--dataset", metavar="NAME", default=None,
                    help="the data set these inputs belong to (e.g. packet2, cooldown2): a module with several data sets "
-                        "gets one report per data set and one overview view each (newest first; the campaign overview "
-                        "uses the newest). Without it, inputs join the data set they had, or the default one")
+                        "gets one report per data set (the newest gives the verdict). Without it, inputs join the data set they had, or the default one")
     g.add_argument("--no-review-helper", action="store_true",
                    help="do not start the review helper (the local web server through which the pages save reviews)")
     g.add_argument("--port", type=int, default=8765, help="first port the review helper tries (default 8765)")
@@ -462,12 +475,12 @@ def build_parser(full=False):
     g.add_argument("--temperature", type=float, default=None, metavar="K",
                    help="CCD temperature for the energy per electron epsilon(T) (default $COMM_TEMPERATURE_K or 130 K)")
     g = ap.add_argument_group("MakeComposite and module names")
-    g = ap.add_argument_group("commissioning phases and studies (each study writes its own folder and index.html)")
+    g = ap.add_argument_group("commissioning phases and studies (shown on the module tabs and campaign/studies.html)")
     g.add_argument("--phase", type=int, choices=(1, 2, 3),
                    help="switch on the options of a commissioning phase (options given explicitly win): "
                         + "; ".join(f"{k}: {v[0]}" for k, v in PHASES.items()))
     g.add_argument("--tracks", nargs="?", const=8, type=int, metavar="N",
-                   help="track gallery: zoom-ins on up to N clusters per kind (brightest, tracks, x-rays, random) per "
+                   help="cluster zoom-ins (image pages, Clusters & gain tab): up to N clusters per kind (brightest, tracks, x-rays, random) per "
                         "image and CCD, and width vs energy against the diffusion limit -> tracks/ (default N 8)")
     g.add_argument("--illumination", action="store_true",
                    help="LED / hot-wire images: uniformity per CCD and over the array, photon-transfer gain "
@@ -483,7 +496,7 @@ def build_parser(full=False):
                         "change; time: drifts over the run) -> scan/")
     g.add_argument("--hist", action="append", metavar="pixels:LO:HI|clusters:LO:HI", default=[],
                    help="histogram per image and CCD with automatically chosen binning: pixel charge LO..HI electrons "
-                        "or cluster energy LO..HI keV (repeat for several ranges) -> hist/ (CSV, PNG, index.html)")
+                        "or cluster energy LO..HI keV (repeat for several ranges) -> hist/ (CSV, PNG; on the image pages)")
     g.add_argument("--composite", action="store_true",
                    help="run MakeComposite_Fe55_Clusters_Extensions.cc on the cluster files per image type and module")
     g.add_argument("--composite-macro", metavar="PATH", default=os.environ.get("MAKECOMPOSITE_MACRO", DEFAULT_COMPOSITE_MACRO),
@@ -1133,7 +1146,7 @@ def histograms(run, H, final, specs, gc_dirs):
 # ---- commissioning studies (--tracks, --illumination, --correlated-noise, --skip-variance, --scan) ----
 def commissioning_studies(run, final, mods_of, files):
     """The studies asked for, on the images processed in this run (final: {path: record}). Each writes its own folder
-    with an index.html; returns summary lines. A study that fails is reported and the others go on."""
+    (plots, CSV, study.json for the pages); returns summary lines. A study that fails is reported and the others go on."""
     args = run.args
     images = []
     for p, rec in sorted(final.items(), key=lambda kv: kv[1]["stem"]):
@@ -1231,7 +1244,7 @@ def clustering_lines(configs):
 
 
 def summary(run, configs, rows, roots, tool_lines):
-    """fit_quality.csv and summary.txt (also printed): the verdict counts of every overview first, then the fits of
+    """fit_quality.csv and summary.txt (also printed): the verdict counts of every tool first, then the fits of
     every image of the campaign, the clustering per CCD, the gain choice, and the runs of the campaign."""
     args, camp = run.args, run.camp
     if rows:
@@ -1245,19 +1258,20 @@ def summary(run, configs, rows, roots, tool_lines):
     runs = camp.data.get("runs", [])
     L = [f"{PROG} summary: {os.path.basename(run.out)}  (campaign: {len(camp.data['inputs'])} input file(s), "
          f"{len(configs)} image(s), {len(runs)} run(s); this run {time.time() - run.t0:.0f} s)", "",
-         f"overview pages (open {os.path.join(run.out, 'index.html')}):"] + tool_lines + ["",
+         f"verdicts per tool and the pages (open {os.path.join(run.out, 'index.html')}):"] + tool_lines + ["",
          f"{'image':{wid}} {'ext':4} {'chi2/ndf':>8} {'gain [ADU/e-]':>19} {'noise [e-]':>17} {'DC [e-/pix]':>17} {'DC bias':>8} "
          f"{'DC masked [e-/pix]':>20} {'chi2/ndf':>8} {'masked':>7}"]
+    nf = lambda v, fm: format(v, fm) if v is not None else "-"
     for q in rows:
         bias = f"{q['dc_bias']:+8.3f}" if q["dc_bias"] is not None else "       -"
         L.append(f"{q['image']:{wid}} {q['ext']:4} {q['chi2ndf']:8.2f} "
                  f"{q['gain']:8.4f} +- {q['gain_err_s']:.4f}{'*' if q['gain_held'] else ' '} "
                  f"{q['noise']:7.4f} +- {q['noise_err_s']:.4f} {q['dc']:7.4f} +- {q['dc_err_s']:.4f} {bias} "
-                 + (f"{q['dc_masked']:9.4f} +- {q['dc_masked_err']:.4f} {q['chi2ndf_masked']:8.2f} {q['masked_pct']:6.2f}%"
-                    if q.get("dc_masked") is not None else f"{'-':>20}"))
+                 + (f"{q['dc_masked']:9.4f} +- {nf(q['dc_masked_err'], '.4f')} {nf(q['chi2ndf_masked'], '8.2f')} "
+                    f"{nf(q['masked_pct'], '6.2f')}%" if q.get("dc_masked") is not None else f"{'-':>20}"))
     L += ["", "errors scaled by sqrt(chi2/ndf); * = gain held at the all-peaks fit; DC bias = fit - dark current from "
               "the 0e-/1e- pixel counts; DC masked = the same fit with every cluster pixel and a 1-pixel halo left out "
-              "(gain held; plots: dc_fits/index.html)"]
+              "(gain held; plots: each module's Dark current tab)"]
     cl = clustering_lines(configs)
     if cl:
         L += ["", "clustering per CCD:"] + cl
@@ -1322,10 +1336,10 @@ def to_process(run, images, tools_now):
 
 
 def render_all(run, crit, mods_of, fresh, scope, refresh=False):
-    """The reports and overviews. fresh: {tool: inputs new to it in this run}; scope: the tools whose pages this run
-    rebuilds (the tools it was given, and the images overview when images were processed); refresh: rebuild every tool
-    (--refresh-all, --criteria, --reprocess). A tool outside the scope keeps its pages; its overview rows, kept in
-    records/overviews/, feed the campaign index. summary.txt, native_summary.json and fit_quality.csv always cover
+    """The tools' reports and verdicts, then the pages. fresh: {tool: inputs new to it in this run}; scope: the tools
+    this run rebuilds (the tools it was given, and the images when images were processed); refresh: rebuild every tool
+    (--refresh-all, --criteria, --reprocess). A tool outside the scope keeps its reports; its rows, kept in
+    records/overviews/, feed the campaign index and the pages. summary.txt, native_summary.json and fit_quality.csv always cover
     every image of the campaign. Returns (configs, rows, roots, tool lines)."""
     import campaign as CA
     import gain_dc_split as G
@@ -1337,9 +1351,6 @@ def render_all(run, crit, mods_of, fresh, scope, refresh=False):
     by_tool = {t: set(camp.stems(t)) for t in ("images", "packet", "dc_series", "defects", "sr")}
     has = dict(images=bool(cores), packet=bool(camp.inputs("packet")), dc_series=bool(by_tool["dc_series"]),
                defects=bool(by_tool["defects"]), sr=bool(by_tool["sr"]))
-    back = lambda here: [["← home", "../index.html"], ["all CCDs", "../campaign/index.html"]] + [
-        [CA.TOOL_LABELS[t], f"../{t}/index.html"] for t in ("images", "packet", "dc_series", "defects", "sr")
-        if t != here and has[t]]
     # ---- the run summary: every image of the campaign (cheap: from the records)
     configs = {c["path"]: native_record(c["path"], c["summary"]) for c in cores.values()}
     rows = []
@@ -1351,16 +1362,12 @@ def render_all(run, crit, mods_of, fresh, scope, refresh=False):
                      masked_pct=100 * mf["masked_frac"] if mf.get("masked_frac") is not None else None,
                      masked_note=mf.get("error", ""))
             rows.append(dict(image=r["stem"], ext=e, gain_held=e in r["held"], **q))
-    import dc_compare as DCC                     # dc_fits/index.html: the dark current of each extension vs the others
-    by_stem = {c["stem"]: c for c in cores.values()}
-    DCC.write(os.path.join(out, "dc_fits"), DCC.entries(configs, mods_of, by_stem.get))
     with open(os.path.join(out, "native_summary.json"), "w") as fh:
         json.dump([c["summary"] for c in cores.values()], fh, indent=1, default=str)
     roots = file_list(run.dirs["root"])
 
     def images():
-        return CA.images_overview(camp, list(cores.values()), crit, mods_of, os.path.join(out, "images", "index.html"),
-                                  back("images"))
+        return CA.images_overview(camp, list(cores.values()), crit, mods_of)
 
     def per_dataset(tool):                       # the module names of a data set: <module>@<data set>
         return lambda ds: (mods_of if not ds else (lambda *a, **k: CA.ds_module(mods_of(*a, **k), ds)))
@@ -1383,7 +1390,7 @@ def render_all(run, crit, mods_of, fresh, scope, refresh=False):
             lines, pr = PR.render(its, out, per_dataset("packet")(ds))
             run.lines["comm"] += lines + [""]
             prow += pr
-        return PR.overview(camp, prow, crit, os.path.join(out, "packet", "index.html"), back("packet"))
+        return PR.overview(camp, prow, crit)
 
     def dc_series():
         import dc_series as DCS
@@ -1400,7 +1407,7 @@ def render_all(run, crit, mods_of, fresh, scope, refresh=False):
                                    per_dataset("dc_series")(ds), out, limit, fit_cards=cards, tag=ds)
             run.lines["comm"] += lines + [""]
             drows += dr
-        return DCS.overview(camp, drows, crit, os.path.join(out, "dc_series", "index.html"), back("dc_series"), limit)
+        return DCS.overview(camp, drows, crit, limit)
 
     def defects():                               # only the groups with a new image are made again
         import defects as DF
@@ -1417,12 +1424,11 @@ def render_all(run, crit, mods_of, fresh, scope, refresh=False):
         lines = []
         for ds in sorted({ds_of.get(p, "") for p in paths}):
             lines += DF.run([p for p in paths if ds_of.get(p, "") == ds], out, per_dataset("defects")(ds),
-                            shlex.split(args.autoconfig_args), log=lambda m: run.say(m.strip()), nsig=nsig, redo=redo,
-                            write_index=False)
+                            shlex.split(args.autoconfig_args), log=lambda m: run.say(m.strip()), nsig=nsig, redo=redo)
         if missing:
             lines.append(f"  images no longer on disk (left out of the composites): {', '.join(map(os.path.basename, missing))}")
         run.lines["comm"] += lines + [""]
-        return DF.overview(camp, crit, os.path.join(out, "defects", "index.html"), back("defects"))
+        return DF.overview(camp, crit, os.path.join(out, "defects"))
 
     def sr():
         import sr_images as SR
@@ -1443,7 +1449,7 @@ def render_all(run, crit, mods_of, fresh, scope, refresh=False):
             lines, sr_ = SR.render(pc, out, per_dataset("sr")(ds), thr or args.sr_threshold, ml or args.sr_min_length, tag=ds)
             run.lines["comm"] += lines + [""]
             srows += sr_
-        return SR.overview(camp, srows, crit, os.path.join(out, "sr", "index.html"), back("sr"))
+        return SR.overview(camp, srows, crit)
 
     tool_views, tool_lines = {}, []
     for t, fn in (("images", images), ("packet", packet), ("dc_series", dc_series), ("defects", defects), ("sr", sr)):
@@ -1455,19 +1461,19 @@ def render_all(run, crit, mods_of, fresh, scope, refresh=False):
             camp.save_record("overviews", t, dict(views=views, made=CA._now()))
         else:
             views = kept["views"]
-        tool_views[t] = (f"{t}/index.html", views)
+        tool_views[t] = views
         n = CA.counts([r for v in views for r in v["ccds"]])
-        tool_lines.append(f"  {CA.TOOL_LABELS[t]:16s} {t + '/index.html':22s} {n['pass']} pass, {n['warn']} warn, "
+        tool_lines.append(f"  {CA.TOOL_LABELS[t]:16s} {n['pass']} pass, {n['warn']} warn, "
                           f"{n['fail']} fail" + (f", {n['na']} n/a" if n["na"] else "")
                           + (f"  ({len(views)} views)" if len(views) > 1 else "")
                           + ("" if kept is None else f"  (kept from {kept.get('made', 'an earlier run')})"))
     cdata = {}
-    ccd_rows = CA.campaign_index(camp, tool_views, os.path.join(out, "overview.html"), crit, keep=cdata)
+    ccd_rows = CA.campaign_index(camp, tool_views, crit, keep=cdata)
     import site_pages as SP                       # index.html (home), modules/, image/: the pages to start from
     import reviews as RV_
     try:
         tool_lines.append("  " + SP.build(out, list(cores.values()), ccd_rows, mods_of, camp, RV_.live(RV_.load(out)), cdata))
-    except Exception as e:                        # the overview pages stand; report the failure
+    except Exception as e:                        # report the failure (the records and summary.txt stand)
         import traceback
         with open(os.path.join(run.dirs["logs"], "site_pages.log"), "w") as fh:
             fh.write(traceback.format_exc())
@@ -1600,7 +1606,7 @@ def main(argv=None):
                      [ln for k in ("raw", "front", "gc", "comp") for ln in run.lines[k]])
     run.camp.save()
 
-    # ---- every report and overview from everything the campaign holds
+    # ---- every report and page from everything the campaign holds
     # the tools whose pages change: those of this run that got a new input, or whose images were processed now
     scope = {t for t in tools_now if fresh.get(t) or need} | ({"images"} if need else set()) | \
         ({"packet"} if l0_pages else set())
@@ -1610,7 +1616,7 @@ def main(argv=None):
     import reviews as RV
     review_lines = RV.refresh(out, args.reviews, log=run.say)
     summary(run, configs, rows, roots, tool_lines + [""] + review_lines + [""] + run.lines["comm"])
-    print(f"\nresults: {out}   (overview: {os.path.join(out, 'index.html')})")
+    print(f"\nresults: {out}   (open {os.path.join(out, 'index.html')})")
     url = None if args.no_review_helper else RV.ensure_helper(out, args.port, log=run.say)
     if url:
         print(f"reviews: comments typed on the pages are saved into {os.path.join(out, 'reviews.js')} (review helper "

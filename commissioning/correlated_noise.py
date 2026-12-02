@@ -15,7 +15,7 @@ per row (the overscan median, else the active area's), in electrons with the CCD
   common mode           per channel, the squared correlation of its noise with the mean noise of the group's channels
                         (the share of its variance that is common; with few channels it includes the channel itself)
 Outputs (out_dir/correlated_noise/): pixel and baseline matrices per group (CSV, PNG), pairs.csv (every pair, both
-correlations, flagged above PIX_FLAG / BASE_FLAG), index.html.
+correlations, flagged above PIX_FLAG / BASE_FLAG), study.json (shown on campaign/studies.html).
 """
 import csv
 import datetime
@@ -155,11 +155,11 @@ def write_all(out_dir, images):
         w = csv.writer(fh)
         w.writerow(["group", "channel_a", "channel_b", "pixel_corr", "baseline_corr", "flagged"])
         w.writerows(pairs)
-    RP.write(os.path.join(out_dir, "index.html"), "Correlated noise",
+    RP.write(out_dir, "Correlated noise",
              [f"Images read at the same time (start within {SYNC_S:g} s, same size) and each image's own channels.",
               f"Pixel correlation: noise of pixels without charge (> {CHARGE_NSIG:g} sigma masked in every channel), "
               f"pixel by pixel; baseline correlation: row-to-row changes of the per-row pedestals (slow drifts are given "
               f"apart). Flagged: |pixel| > {PIX_FLAG}, "
               f"|baseline| > {BASE_FLAG} (placeholders). All pairs: pairs.csv."], sections)
     return [f"correlated noise (--correlated-noise): {len(sections)} group(s), {len(pairs)} channel pairs, {flagged} "
-            f"flagged, in {out_dir} (index.html, pairs.csv)"]
+            f"flagged, in {out_dir} (study.json, pairs.csv)"]

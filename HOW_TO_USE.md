@@ -30,8 +30,17 @@ comment; any order, any mix of types):
 | level-1 images | `*_L1_*.RJ45ADCDATA0..3` + `.meta` |
 
 Results go to `CICERO_<name>/` (name of the image or the list) in the current folder, or in `-o PARENT`. Open
-`index.html` (home: every module and extension at a glance; click through to the module, its phases and each image);
-`summary.txt` has the numbers as text.
+`index.html` (home: every module and extension at a glance; click through to the module, its phases, its topic tabs
+and each image); `summary.txt` has the numbers as text. Sections that unfold (▸) start closed; click to open them.
+
+**For the commissioning**, one campaign folder and the phase flag are all you need (section 4, "Commissioning
+phases"):
+
+```bash
+run_CICERO phase1.txt --phase 1 --campaign ~/comm/array --module-list modules.csv   # traces, PSD traces, images
+run_CICERO phase2.txt --phase 2 --campaign ~/comm/array
+run_CICERO phase3.txt --phase 3 --campaign ~/comm/array
+```
 
 ## 3. Recipes
 
@@ -68,15 +77,15 @@ run_CICERO images.txt --clusterer threshold --thresholds 2.5,9.5
 run_CICERO images.txt --stitch time
 
 # raw DAQ data
-run_CICERO traces.txt                                 # L0 traces / PSD traces -> packet/ pages and L0/
+run_CICERO traces.txt                                 # L0 traces / PSD traces -> "Traces and noise spectra", packet/, L0/
 run_CICERO l1.txt --l1-skips 1,10,100,1000            # L1 images -> one FITS per number of skips -> processed
 
 # commissioning phases: the options of each phase switched on (options you give win); see docs/COMMISSIONING_PLAN.md
-run_CICERO packet1.txt --phase 1 --campaign ~/comm/array --module-list modules.csv
+run_CICERO phase1.txt --phase 1 --campaign ~/comm/array --module-list modules.csv   # traces, PSD traces and images together
 run_CICERO dark.txt --phase 2 --campaign ~/comm/array
 run_CICERO scan.txt --phase 3 --campaign ~/comm/array
 
-# commissioning studies (each writes its own folder with an index.html)
+# commissioning studies (shown on the module's tabs and the campaign's Studies tab)
 run_CICERO imgs.txt --tracks                          # zoom-ins on clusters, widths vs the diffusion limit
 run_CICERO led.txt --illumination                     # LED / hot wire: uniformity, photon-transfer gain
 run_CICERO synchro.txt --correlated-noise             # noise correlation between channels and modules
@@ -84,16 +93,16 @@ run_CICERO avg_and_var.txt --skip-variance            # skip variance vs NDCMPRE
 run_CICERO scan.txt --scan auto                       # numbers vs every header value that changes (or KEY, or time)
 
 # commissioning tools
-run_CICERO packet.txt --packet --module-list modules.csv
+run_CICERO packet.txt --packet --module-list modules.csv   # packet reports only (no fits, no clusters, no --phase)
 run_CICERO series.txt --dc-series --dc-limit 0.01 --no-clusters
 run_CICERO images.txt --defect-map --no-clusters
 run_CICERO sr.txt --sr --no-clusters
 
 # campaigns: data arriving packet by packet into one folder
-run_CICERO packet_DM01.txt --packet --campaign ~/comm/LSM2026 --module-list modules.csv
-run_CICERO packet_DM02.txt --packet --campaign ~/comm/LSM2026        # adds DM02 only
-run_CICERO series_day3.txt --dc-series --campaign ~/comm/LSM2026     # new images only
-run_CICERO retest.txt --packet --dataset retest --campaign ~/comm/LSM2026
+run_CICERO day1.txt --phase 1 --campaign ~/comm/LSM2026 --module-list modules.csv
+run_CICERO day2.txt --phase 1 --campaign ~/comm/LSM2026              # new files only
+run_CICERO series_day3.txt --phase 2 --campaign ~/comm/LSM2026       # new images only
+run_CICERO retest.txt --phase 1 --dataset retest --campaign ~/comm/LSM2026
 run_CICERO any.txt --campaign ~/comm/LSM2026 --criteria limits.json  # new limits: everything re-judged, no new fits
 run_CICERO --campaign ~/comm/LSM2026                                 # open a campaign (and save reviews) elsewhere
 ```
@@ -154,7 +163,7 @@ The binning is chosen per image, CCD and range, and written in each output:
 - **knuth** (everything else): equal-width bins over LO..HI, their number chosen by Knuth's rule (up to 1000).
 
 Output in `hist/`: `<image>_EXT<n>_<pixels|clusters>_<LO>-<HI>.csv` (a minus sign written as `m`; low edge, high edge, count; the binning in the
-header lines), a PNG of each, and `index.html` (image / CCD / range selectors, log or linear, drag to zoom). Pixel
+header lines) and a PNG of each, shown on the image pages and the module's Clusters & gain tab. Pixel
 charge uses the linear gain (no g(n)); for large charges use cluster energies. Histograms are per image; images
 already in a campaign get them with `--reprocess`. Not with `--packet`.
 
@@ -178,7 +187,7 @@ Module names come from `--module-list`, `--module`, a `..._DMa_DMb_DMc_...` data
 | `--l1-skip-first K` | 0 | level-1 images: leave out the first K skips of every pixel |
 | `--l1-cds auto\|standard\|cts` | `auto` | level-1 per-skip value: P - S (standard CDS) or (P_k + P_k+1)/2 - S (cts: resetless readout, correlated triple sampling); auto uses the one whose averaged pixels spread less (logged) |
 | `--l0-no-html` | off | level-0 traces: no interactive viewer in `L0/` |
-| `--packet` | off | the list is a commissioning packet: one page per module (`packet/`), no clustering |
+| `--packet` | off | the list is a commissioning packet: one report per module (`packet/`) from its traces, PSD traces and images; no fits, no clustering, no `--phase`. Traces and PSD traces get their pages without it too |
 | `--dc-series` | off | dark current over the series (`dc_series/`) |
 | `--dc-limit E` | | with `--dc-series`: flag CCDs above E e-/pix/day |
 | `--defect-map` | off | median composites and defects per module and image size (`defects/`) |
@@ -192,48 +201,48 @@ Module names come from `--module-list`, `--module`, a `..._DMa_DMb_DMc_...` data
 | option | switches on |
 |---|---|
 | every phase | `--clusterer agmx --gain-correction --composite --defect-map`: A_GMX clusters, g(n)-corrected cluster files, the Fe-55 composite on them, the defect maps (median composite images) |
-| `--phase 1` | basic tests of the modules: + `--tracks 8 --correlated-noise --skip-variance --scan auto` |
+| `--phase 1` | basic tests of the modules (level-0 traces, PSD traces, first images): + `--tracks 8 --correlated-noise --skip-variance --scan auto` |
 | `--phase 2` | dark current: + `--dc-series --scan time` |
 | `--phase 3` | optimisation for the science run: + `--scan auto --tracks 8` |
 
 Options given on the command line win over the phase's (e.g. `--clusterer auto`). Not applied with `--packet`; with
-`--no-clusters` the cluster steps are left out. Steps that need their own data
-are separate flags: `--illumination` (LED / hot-wire images), `--defect-map` (the full-array images).
+`--no-clusters` the cluster steps are left out. Steps that need their own data are separate flags: `--illumination`
+(LED / hot-wire images), `--sr` (serial-register images, Phase 2).
+
+Where the results show up: an image goes to the phase of the run that processed it, on a page per phase and module
+(`modules/<module>_phase<N>.html`); images processed without `--phase` go to "other". So give every commissioning run
+its `--phase`. Traces and PSD traces always belong to **Phase 1**. On the Phase 1 page and the Noise tab, "Traces and
+noise spectra" gives per extension the number of traces, the PSD noise σ (raw and after CDS) and the verdict, and
+links to the interactive trace view and noise spectrum (`packet/`). A module with only traces so far gets a Phase 1
+page too.
 
 ### Dark-current fits (always)
 
 Every image and CCD gets two fits of its pixel-charge histogram (Gaussian electron peaks with Poisson weights):
 **unmasked** (every active pixel) and **masked** (the pixels of every cluster of >= 3 e- and a 1-pixel halo left out,
 gain held; without cluster files, the pixels above 3 e-). The difference is the charge of the events and their faint
-tails. Both are in `summary.txt`, `fit_quality.csv` (`dc`, `dc_masked`, `chi2ndf_masked`, `masked_pct`) and the
-images overview, and as PDFs (`*_FitDarkCurrentProcess_DCfit_EXTn.pdf`, `*_DCfit_masked_EXTn.pdf`).
+tails. Both are in `summary.txt`, `fit_quality.csv` (`dc`, `dc_masked`, `chi2ndf_masked`, `masked_pct`), the
+pages, and as PDFs (`*_FitDarkCurrentProcess_DCfit_EXTn.pdf`, `*_DCfit_masked_EXTn.pdf`).
 
 Each module's **Dark current** tab (`modules/<module>_dc.html`) puts every image's extensions next to each other
 (masked filled, unmasked open), in three units: per binned pixel (as fitted), per unbinned pixel (/ NPBIN x NSBIN) or
 the rate per unbinned pixel per day (also / (exposure + readout / 2)); a table with the spread between the extensions,
-the trends, and every fit. The phase pages do the same per dataset and compare the datasets. The older page
-`legacy/dc_fits/index.html` has these views:
-- **Image** (one module): each extension's dark current with errors against the module median, the pixel-charge
-  histograms of all extensions overlaid, and a table with each extension's difference from the median (> 20 % red);
-- **Array** (one image setting): the latest image of every module, its four extensions side by side;
-- **Trend** (one module): each extension's dark current over the images in time;
-- **Compare images** (one module or all): tick any images (different binning, size, skips, exposure) to see each
-  image's extensions side by side, one extension's histograms of those images overlaid, and a table. Units: per binned
-  pixel (as fitted), per unbinned pixel (/ NPBIN x NSBIN) or the rate per unbinned pixel per day (also / (exposure +
-  readout / 2)); plain divisions, so charge that does not grow with binning or time (serial register, readout)
-  stays in the number.
-CCDs whose electron peaks are not resolved (e.g. 1-skip images) have no measured dark current and are left out of the
-charts.
+the trends, and every fit. The phase pages do the same per dataset: each extension's dark current, the pixel-charge
+histograms of all extensions overlaid (masked or unmasked), a table, and the trends within the dataset; with several
+datasets, a chart compares them in the same three units (plain divisions, so charge that does not grow with binning
+or time, e.g. serial register or readout, stays in the number). CCDs whose electron peaks are not resolved (e.g.
+1-skip images) have no measured dark current: "n/r" in the charts and tables.
 
 ### Commissioning studies
 
-Each works on the images processed in the run, writes its own folder with an `index.html` (linked from the overview)
-and a CSV, and is reported in `summary.txt`. Not with `--packet`. Step by step for the commissioning phases:
+Each works on the images processed in the run, writes its own folder (plots, a CSV, `study.json`) and is reported in
+`summary.txt`. The results are on the module's tabs (Clusters & gain, Noise), on the phase pages, and, with their
+tables, on the campaign's Studies tab (`campaign/studies.html`). Not with `--packet`. Step by step for the commissioning phases:
 [docs/COMMISSIONING_PLAN.md](docs/COMMISSIONING_PLAN.md).
 
 | option | output | what it does |
 |---|---|---|
-| `--tracks [N]` | `tracks/` | zoom-ins on up to N (default 8) clusters per kind (brightest, tracks, x-rays, random) per image and CCD; click for a large view with pixel values; cluster width vs energy against the diffusion limit (1.52 px, unbinned) |
+| `--tracks [N]` | `tracks/` | zoom-ins on up to N (default 8) clusters per kind (brightest, tracks, x-rays, random) per image and CCD (on the image pages and the Clusters & gain tab; click for a large view with pixel values); cluster width vs energy against the diffusion limit (1.52 px, unbinned) |
 | `--illumination` | `illumination/` | LED / hot wire: mean level and uniformity per CCD (blocks), the array map, photon-transfer gain; `gains_ptc.json` for `--gain-file` |
 | `--correlated-noise` | `correlated_noise/` | images read at the same time (start within 10 s, same size) and each image's own channels: pixel-noise correlation (charge masked) and row-to-row baseline-change correlation for every pair; slow drifts given apart |
 | `--skip-variance` | `skip_variance/` | var_ images (put their avg_ images in the same list): what they hold (variance or std, from the avg_ image's noise), skip variance vs NDCMPRE; with level-1 data the curve from every skip |
@@ -246,8 +255,8 @@ and a CSV, and is reported in `summary.txt`. Not with `--packet`. Step by step f
 | `--campaign DIR` | off | add the inputs to campaign folder DIR (made on first use); only new or changed inputs are processed |
 | `--criteria FILE` | `commissioning/criteria_default.json` | pass / warn / fail limits; replacing them re-judges everything without new fits |
 | `--reprocess` | off | process the given inputs again |
-| `--refresh-all` | off | rebuild every tool's pages, not only this run's |
-| `--dataset NAME` | default data set | a module measured more than once (e.g. after a repair): own report and view per data set |
+| `--refresh-all` | off | rebuild every tool's results, not only this run's |
+| `--dataset NAME` | default data set | a module measured more than once (e.g. after a repair): its own reports per data set; the newest gives the verdict |
 | `--reviews FILE ...` | | merge review files downloaded from the pages into `DIR/reviews.js` |
 | `--no-review-helper` | off | do not start the local helper through which pages save reviews |
 | `--port PORT` | 8765 | first port the review helper tries |
@@ -286,14 +295,13 @@ compare with earlier behaviour.
 |---|---|
 | `index.html` | home: a box per module and extension -> `modules/` (module, phase and topic pages) -> `image/` (image pages) |
 | `campaign/` | every CCD with every number: grid, needs attention, distributions, the full table (CSV), studies, criteria |
-| `legacy/` | the older pages: the previous overview and the tools' / studies' index pages |
 | `summary.txt` | the fits per CCD, the clustering chain of every CCD and why, verdicts, every run, as text |
-| `packet/`, `dc_series/`, `defects/`, `sr/` | each tool's module reports (linked from the module pages) |
+| `packet/`, `dc_series/`, `defects/`, `sr/` | each tool's interactive module reports (opened from the module's pages; each links back) |
 | `root/` | cluster files, one per CCD (`panaSKImg_clustersRec_<image>_ext<n>.root`); `root_files.txt` lists them |
 | `root_gaincorr*/`, `gain_vs_charge/` | with `--gain-correction` |
 | `hist/` | with `--hist` |
-| `tracks/`, `illumination/`, `correlated_noise/`, `skip_variance/`, `scan/` | with the study of the same name |
-| `dc_fits/` | always: every image and CCD's dark-current fit unmasked and masked (plots side by side, numbers) |
+| `tracks/`, `illumination/`, `correlated_noise/`, `skip_variance/`, `scan/` | with the study of the same name: plots, CSV, `study.json` (shown on the pages) |
+| `dc_fits/` | always: every image and CCD's dark-current fit unmasked and masked (shown on the pages) |
 | `composite*/` | with `--composite` (`Fe_55_Analysis_Plots/<module>/...`, `energy_summary.csv`) |
 | `fit_quality.csv` | gain, noise, dark current per CCD, errors scaled by sqrt(chi2/ndf) |
 | `native_summary.json` | everything per image and CCD |
@@ -305,7 +313,9 @@ compare with earlier behaviour.
 | `campaign.json`, `criteria.json`, `records/`, `modules.csv` | the campaign's ledger, limits, kept results, module list |
 | `logs/` | failures and composite output |
 
-The pages work offline. To share results, copy or zip the whole folder.
+The pages work offline. To share results, copy or zip the whole folder. A campaign started with an older CICERO
+version gets these pages on its next run; the pages of the older layout (`overview.html`, `legacy/`, the tools'
+`index.html`) are deleted then.
 
 ## 7. Tests
 

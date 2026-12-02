@@ -17,9 +17,8 @@ An input is new when its path is not in the ledger, or its size / modification t
 again). An input given to a further tool (e.g. an image of a packet later also in a --dc-series list) gets only the
 part that tool needs.
 
-Pages: every tool writes an overview (DIR/<tool>/index.html: module x CCD grid with verdicts, what needs attention,
-distributions against the limits, the full table, the criteria) from overview_template.html, and DIR/index.html
-combines them per CCD.
+Pages: every tool gives its rows per CCD (verdicts, reasons, values, links to its reports); campaign_index combines
+them per CCD for the site pages (site_pages.py: home, modules, images; site_campaign.py: campaign/).
 """
 import datetime
 import gzip
@@ -35,7 +34,6 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_CRITERIA = os.path.join(HERE, "criteria_default.json")
-TEMPLATE = os.path.join(HERE, "overview_template.html")
 REVIEW_JS = os.path.join(HERE, "review_widget.js")       # the review panel shared by the overviews and the module pages
 ACTIVE = None                                            # the Campaign being written (pages find reviews.js from it)
 VERSION = "campaign-1 (2026-11-12)"
@@ -323,23 +321,12 @@ def page_scripts(page, root):
             .replace("__REVIEW_SERVER_SRC__", html.escape(root + "review_server_info.js")).replace("__REVIEW_WIDGET__", widget))
 
 
-def write_overview(path, data):
-    """One overview page (overview_template.html) from data: title, sub, back [[label, href]], criteria (a section),
-    fields {key: {label, unit}}, sections [[name, [keys]]], cell [keys], views [{name, note, ccds: [row]}],
-    columns [keys], definitions [[term, text]], matrices / matrix_title / matrix_note (optional), tools (campaign
-    index), flag_labels, csv_name. row: module, acm, ext, ccd, verdict, status, reasons, levels, values, links,
-    history {head, rows}, when, tools (campaign index). Returns the views as written (data sets apart)."""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    data["review"] = review_context(path, (data.get("review") or {}).get("tool", "campaign"))
-    if ACTIVE is not None and data["review"]["tool"] != "campaign":      # several data sets: one view each
-        data["views"] = split_datasets(data.get("views") or [], ACTIVE.dataset_order(data["review"]["tool"]))
-    for k, f in (data.get("fields") or {}).items():
-        f.setdefault("short", SHORT.get(k.split(".")[-1], f.get("label", k)))
-    body = json.dumps(jsonable(data), separators=(",", ":")).replace("</", "<\\/")
-    with open(TEMPLATE) as fh:
-        page = fh.read()
-    page = page_scripts(page, data["review"]["root"])
-    _atomic_write(path, page.replace("__TITLE__", html.escape(data.get("title", "overview"))).replace("__DATA__", body))
+def overview_views(data):
+    """A tool's views from data: views [{name, note, ccds: [row]}], review {tool}. row: module, acm, ext, ccd, verdict,
+    reasons, levels, values, links, stamp. Several data sets of the tool: one view each (newest first)."""
+    tool = (data.get("review") or {}).get("tool", "campaign")
+    if ACTIVE is not None and tool != "campaign":
+        data["views"] = split_datasets(data.get("views") or [], ACTIVE.dataset_order(tool))
     return data["views"]
 
 
@@ -571,9 +558,9 @@ def image_rows(records, crit, mods_of, link_prefix=""):
     return out, {m: x for m, (_, x) in matrices.items()}, sec
 
 
-def images_overview(camp, records, crit, mods_of, path, back):
+def images_overview(camp, records, crit, mods_of):
     views, matrices, sec = image_rows(records, crit, mods_of, link_prefix="../")
-    data = dict(title="Images: fits and CCD quality", sub=sub_line(camp, f"{len(records)} image(s)"), back=back,
+    data = dict(title="Images: fits and CCD quality", sub=sub_line(camp, f"{len(records)} image(s)"),
                 criteria=sec, fields={k: dict(label=a, unit=b) for k, (a, b) in IMAGE_FIELDS.items()},
                 sections=IMAGE_SECTIONS, cell=["read_noise_e", "gain", "dc_rate_e_per_pix_day"], views=views,
                 review=dict(tool="images"),
@@ -589,21 +576,13 @@ def images_overview(camp, records, crit, mods_of, path, back):
                 gridnote="Each cell: the verdict, read noise, gain and dark current of the CCD's latest image of this "
                          "setting (amber / red when outside a limit) and its review status. 'Cells show' maps any "
                          "parameter over all CCDs. Click a cell for the reasons, the reviews, the links and every value.")
-    write_overview(path, data)
+    overview_views(data)
     return views
 
 
 # =============================================================================
 # the campaign index: every tool per CCD
 # =============================================================================
-STUDIES = [("dc_fits", "Dark current by extension", "every image: each extension's dark current (masked and unmasked fits) "
-                                                        "next to the others, histograms overlaid, array and trend views"),
-           ("hist", "Histograms", "--hist: pixel charge and cluster energy, binning chosen per histogram"),
-           ("tracks", "Track gallery", "--tracks: zoom-ins on clusters, widths vs the diffusion limit"),
-           ("illumination", "Illumination", "--illumination: LED / hot-wire uniformity, photon-transfer gain"),
-           ("correlated_noise", "Correlated noise", "--correlated-noise: between channels and modules"),
-           ("skip_variance", "Skip variance", "--skip-variance: NDCMPRE, var_ images, level-1 skips"),
-           ("scan", "Scan / stability", "--scan: numbers against header values or time")]
 TOOL_LABELS = {"images": "Images", "packet": "Packets", "dc_series": "Dark current", "defects": "Defect maps",
                "sr": "Serial register"}
 TOOL_SHORT = {"images": "IM", "packet": "PK", "dc_series": "DC", "defects": "DF", "sr": "SR"}
@@ -628,13 +607,13 @@ def tool_fields(tool):
     return __import__(mod).FIELDS
 
 
-def campaign_index(camp, tool_views, path, crit, keep=None):
-    """DIR/index.html: one row per CCD with every tool's verdict (worst over the tool's views), the reasons
-    (prefixed with the tool) and links to the tools' overviews. tool_views: {tool: (href, [views])}. keep: a dict
-    that receives the page's data (fields, criteria, definitions: for the campaign pages)."""
+def campaign_index(camp, tool_views, crit, keep=None):
+    """One row per CCD with every tool's verdict (worst over the tool's views), the reasons (prefixed with the tool)
+    and the tools' reports. tool_views: {tool: [views]}. keep: a dict that receives the campaign's data (fields,
+    sections, criteria, definitions: for the campaign pages)."""
     per, tools = {}, []
     fields, sections, metrics, cell = {}, [], {}, []
-    for tool, (href, views) in tool_views.items():
+    for tool, views in tool_views.items():
         T = TOOL_LABELS.get(tool, tool)
         tf, tm = tool_fields(tool), (crit.get(tool) or {}).get("metrics") or {}
         keys = []
@@ -654,7 +633,7 @@ def campaign_index(camp, tool_views, path, crit, keep=None):
         sections.append([T + (f" ({main_view})" if len(views) > 1 else ""), [f"{tool}.{k}" for k in keys]])
         rows = [r for v in views for r in v["ccds"]]
         n = counts(rows)
-        tools.append(dict(label=TOOL_LABELS.get(tool, tool), href=href, n=n,
+        tools.append(dict(label=TOOL_LABELS.get(tool, tool), n=n,
                           note=f"{len(views)} view(s): " + ", ".join(v["name"] for v in views) if len(views) > 1 else ""))
         for v in views:
             for r in v["ccds"]:
@@ -668,10 +647,10 @@ def campaign_index(camp, tool_views, path, crit, keep=None):
                     for k, x in (r.get("levels") or {}).items():
                         c.setdefault("levels", {})[f"{tool}.{k}"] = x
                 t = c["tools"].setdefault(TOOL_LABELS.get(tool, tool), dict(verdict="na", reasons=[], short=TOOL_SHORT.get(tool, tool[:2]),
-                                                                            href=f"{href}#{r['module']}%20{r['ext']}", reports=[],
+                                                                            reports=[],
                                                                             tool=tool, stamp=r.get("stamp")))
                 # the CCD's full reports of this tool (module page, defect map, fit PDF), relative to the campaign folder
-                base = posixpath.dirname(href)
+                base = tool
                 for lab_, h_ in r.get("links") or []:
                     if not re.match(r"^[a-z]+:|^/", h_):
                         h_ = posixpath.normpath(posixpath.join(base, h_))
@@ -682,7 +661,7 @@ def campaign_index(camp, tool_views, path, crit, keep=None):
                 if "dataset" in v:                     # data sets: the newest one with the CCD gives the verdict
                     if t.setdefault("dataset", v["dataset"]) != v["dataset"]:
                         continue
-                    t["note"] = f"data set {v['dataset'] or '(none)'}; older: see the tool's overview"
+                    t["note"] = f"data set {v['dataset'] or '(none)'}; older: on the module's phase pages"
                 if rank[r["verdict"]] > rank[t["verdict"]]:
                     t["verdict"] = r["verdict"]
                 for rr in r.get("reasons", []):
@@ -713,16 +692,13 @@ def campaign_index(camp, tool_views, path, crit, keep=None):
         c["links"] = []                              # per tool in the panel: the overview and the full reports
         c["stamp"] = " | ".join(f"{k}: {t.get('stamp')}" for k, t in sorted(c["tools"].items()))
         rows.append(c)
-    for folder, label, note in STUDIES:
-        if os.path.isfile(os.path.join(os.path.dirname(path), folder, "index.html")):
-            tools.append(dict(label=label, href=f"{folder}/index.html", n=None, note=note))
     runs = camp.data.get("runs", [])
     defs = [("verdict", "Worst over the tools that have data for the CCD (fail > warn > pass). The letters in a cell are "
                         "the tools (IM images, PK packets, DC dark current, DF defect maps, SR serial register) in "
                         "their verdict's colour.")] + [
         (f"run {i + 1}: {r['date']}", f"{r['command']} — {r['new']} new input(s), {r['skipped']} already in the campaign")
         for i, r in enumerate(runs[-30:])]
-    data = dict(title=f"All CCDs · {os.path.basename(camp.root)}", sub=sub_line(camp), back=[["← home", "index.html"]],
+    data = dict(title=f"All CCDs · {os.path.basename(camp.root)}", sub=sub_line(camp),
                 criteria=dict(name=crit.get("name"), version=crit.get("version"), note=crit.get("note"), metrics=metrics),
                 tools=tools, views=[dict(name="all tools", ccds=rows)], fields=fields, sections=sections, cell=cell,
                 columns=[k for _, ks in sections for k in ks if not isinstance(next((r["values"].get(k) for r in rows
@@ -732,7 +708,6 @@ def campaign_index(camp, tool_views, path, crit, keep=None):
                          "status, read noise and gain (images, else packet), dark current (latest image), the dark-current "
                          "rate of the series (settling plateau, else the latest image) and of the serial-register images. 'Cells show' maps any "
                          "value over all CCDs. Click a cell for the reasons, the reviews, every tool's links and values.")
-    write_overview(path, data)
     if keep is not None:
         keep.update(data)
     return rows

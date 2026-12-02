@@ -1,20 +1,9 @@
-"""A plain self-contained report page for the commissioning studies (tracks, illumination, correlated noise, skip
-variance, dark-current model, parameter scans): a title, a few lines of what was done, then sections of text, tables
-and images, with links to the CSV files. Works offline; light and dark themes."""
+"""The content of a commissioning study (illumination, correlated noise, skip variance, parameter scans): a title, a
+few lines of what was done, then sections of text, tables and images. Written to <study>/study.json; the campaign's
+Studies tab (site_campaign.py) shows it, with the study's PNGs and CSV files."""
 import html
+import json
 import os
-
-CSS = """
-:root{--bg:#fff;--fg:#1d2330;--muted:#5d6676;--line:#d7dce3;--accent:#2a6fb0;--warn:#b26b00;--fail:#b3261e}
-@media (prefers-color-scheme:dark){:root{--bg:#15181e;--fg:#e4e7ec;--muted:#9aa3b1;--line:#343a44;--accent:#6aa6e0;--warn:#e0a040;--fail:#ef6b62}}
-body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,sans-serif;max-width:1280px}
-h1{font-size:20px;margin:0 0 6px}h2{font-size:16px;margin:22px 0 6px;border-bottom:1px solid var(--line);padding-bottom:3px}
-.muted{color:var(--muted)}a{color:var(--accent)}img{max-width:100%;border:1px solid var(--line);border-radius:6px;margin:6px 0}
-table{border-collapse:collapse;margin:6px 0;font-size:13px}td,th{border:1px solid var(--line);padding:3px 8px;text-align:right}
-th{background:color-mix(in srgb,var(--line) 40%,transparent)}td:first-child,th:first-child{text-align:left}
-.warn{color:var(--warn);font-weight:600}.fail{color:var(--fail);font-weight:600}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:10px}
-"""
 
 
 def esc(x):
@@ -46,14 +35,7 @@ def images(paths, rel_to):
         for p in paths) + "</div>"
 
 
-def write(path, title, intro, sections, back="../index.html"):
-    """sections: [(heading, html)]; intro: [lines of text]"""
-    parts = [f"<!doctype html><html><head><meta charset='utf-8'><title>{esc(title)}</title>",
-             "<meta name='viewport' content='width=device-width, initial-scale=1'>", f"<style>{CSS}</style></head><body>",
-             f"<div class='muted'><a href='{esc(back)}'>&larr; overview</a></div><h1>{esc(title)}</h1>"]
-    parts += [f"<div class='muted'>{esc(x)}</div>" for x in intro]
-    for h, body in sections:
-        parts.append(f"<h2>{esc(h)}</h2>{body}")
-    parts.append("</body></html>")
-    with open(path, "w") as fh:
-        fh.write("\n".join(parts))
+def write(out_dir, title, intro, sections):
+    """sections: [(heading, html)] (image / link paths relative to out_dir); intro: [lines of text]"""
+    with open(os.path.join(out_dir, "study.json"), "w") as fh:
+        json.dump(dict(title=title, intro=list(intro), sections=[list(x) for x in sections]), fh, indent=1)

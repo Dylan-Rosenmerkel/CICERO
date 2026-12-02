@@ -303,7 +303,7 @@ def report(records, meta_of, mods_of, out_dir, limit=None, autoconfig_args=(), f
     for mod, items in sorted(modules.items()):
         rid, name, ccds, tabs = PR.module_page(mod, [it[:4] for it in items])
         PR.write_page(os.path.join(d, rid + "_dc.html"), rid + "_dc", f"{name} · dark current",
-                      "dark current over the series (run_CICERO --dc-series)", tabs, ccds, back="index.html",
+                      "dark current over the series (run_CICERO --dc-series)", tabs, ccds,
                       tool="dc_series", module=mod)
         for acm, ext, ccd, _, _, _ in items:
             s, pts = sums[(acm, ext)], series[(acm, ext)]
@@ -329,7 +329,7 @@ FIELDS = {"images": ("images", ""), "best_rate": ("dark current: settling platea
           "span_h": ("time span of the series", "h"), "noise_median": ("read noise (median)", "e-")}
 
 
-def overview(camp, rows, crit, path, back, limit=None):
+def overview(camp, rows, crit, limit=None):
     """dc_series/index.html: the module x CCD overview of the dark-current series. Returns the view."""
     import campaign as CA
     sec = CA.section(crit, "dc_series")
@@ -347,8 +347,8 @@ def overview(camp, rows, crit, path, back, limit=None):
         r["history"] = dict(head=["image", "start", "DC [e-/pix]", "rate [e-/pix/day]", "row-fit rate", "noise [e-]"],
                             rows=h) if len(h) > 1 else None
     view = dict(name="dark-current series", ccds=rows)
-    views_out = CA.write_overview(path, dict(
-        title="Dark current over the series", sub=CA.sub_line(camp), back=back, criteria=sec,
+    views_out = CA.overview_views(dict(
+        title="Dark current over the series", sub=CA.sub_line(camp), criteria=sec,
         fields={k: dict(label=a, unit=b) for k, (a, b) in FIELDS.items()},
         sections=[["Dark current", ["best_rate", "rate_median", "rate_last", "plateau", "tau_h", "row_intercept_median"]],
                   ["Series", ["images", "span_h", "noise_median"]]],

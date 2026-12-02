@@ -227,7 +227,7 @@ def render(per_ccd, out_dir, mods_of, thr_sigma=4.0, min_len=3, tag=""):
     for mod, its in sorted(modules.items()):
         rid, name, ccds, tabs = PR.module_page(mod, [it[:4] for it in its])
         PR.write_page(os.path.join(d, rid + "_sr.html"), rid + "_sr", f"{name} · serial register",
-                      "serial-register images (run_CICERO --sr)", tabs, ccds, back="index.html", tool="sr", module=mod)
+                      "serial-register images (run_CICERO --sr)", tabs, ccds, tool="sr", module=mod)
         for r in ov:
             if r["module"] == mod:
                 r["page"] = rid + "_sr.html"
@@ -241,7 +241,7 @@ FIELDS = {"images": ("images", ""), "streaks": ("streaks", ""), "reads": ("reads
           "gain_median": ("gain (median)", "ADU/e-"), "last_image": ("last image", "")}
 
 
-def overview(camp, rows, crit, path, back):
+def overview(camp, rows, crit):
     """sr/index.html: the module x CCD overview of the serial-register images. Returns the view."""
     import campaign as CA
     sec = CA.section(crit, "sr")
@@ -251,8 +251,8 @@ def overview(camp, rows, crit, path, back):
         r["history"] = dict(head=["image", "reads", "streaks", "per 1000 reads", "noise [e-]", "DC [e-/pix]"],
                             rows=r.pop("history")) if isinstance(r.get("history"), list) and len(r["history"]) > 1 else None
     view = dict(name="serial-register images", ccds=rows)
-    views_out = CA.write_overview(path, dict(
-        title="Serial-register images", sub=CA.sub_line(camp), back=back, criteria=sec,
+    views_out = CA.overview_views(dict(
+        title="Serial-register images", sub=CA.sub_line(camp), criteria=sec,
         fields={k: dict(label=a, unit=b) for k, (a, b) in FIELDS.items()},
         sections=[["Streaks", ["streaks", "streaks_per_1000_reads", "median_length", "reads", "images"]],
                   ["Fits", ["dc_rate_median", "read_noise_e", "dc_median", "gain_median", "last_image"]]],

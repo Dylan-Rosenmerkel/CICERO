@@ -34,19 +34,47 @@ run_CICERO -h                                   # every flag;   -h -v: the full 
 
 Results go to `PARENT/CICERO_<input name>/`. Open `index.html`; `summary.txt` has the same numbers as text.
 
+## Commissioning: start here
+
+Keep every run of the commissioning in one campaign folder and tell CICERO the phase. Each phase switches on what it
+needs; anything you type yourself wins.
+
+```bash
+run_CICERO phase1.txt --phase 1 --campaign ~/comm/LSM2026 --module-list modules.csv   # traces, PSD traces, first images
+run_CICERO phase2.txt --phase 2 --campaign ~/comm/LSM2026                             # dark-current runs (add --sr for SR images)
+run_CICERO phase3.txt --phase 3 --campaign ~/comm/LSM2026                             # binning / science-run settings
+```
+
+| flag | for | switches on |
+|---|---|---|
+| `--phase 1` | basic tests of the modules: level-0 traces, PSD traces, first images | A_GMX clusters, g(n) correction, Fe-55 composite, defect maps, `--tracks`, `--correlated-noise`, `--skip-variance`, `--scan auto` |
+| `--phase 2` | dark current: exposure series, continuous readout | A_GMX clusters, g(n) correction, Fe-55 composite, defect maps, `--dc-series`, `--scan time` |
+| `--phase 3` | optimisation for the science run: binning, skips, voltages | A_GMX clusters, g(n) correction, Fe-55 composite, defect maps, `--scan auto`, `--tracks` |
+
+- A list can mix every kind of file. Traces (`trace_*`) and PSD traces (`psd_*`) are recognised by their names and
+  appear on the module's **Phase 1** page and **Noise** tab, under "Traces and noise spectra". That section gives the
+  numbers per extension and links to the interactive trace view and noise spectrum. You do not need `--packet`.
+- Run the same command again as data arrive: only new files are processed.
+- `--module-list modules.csv` names the modules (ACM → module); give it once, the campaign keeps it.
+- To check a step: [docs/COMMISSIONING_PLAN.md](docs/COMMISSIONING_PLAN.md) gives the command and the page for every step
+  of the plan. [docs/CICERO_user_guide.md](docs/CICERO_user_guide.md) explains every page and number.
+
 **The pages** go from the general to the detail, and every page has a bar to go home, to the same page of another
-module (menu or ◀ ▶, also the keyboard arrows) and, on image pages, to another image:
+module (menu or ◀ ▶, also the keyboard arrows) and, on image pages, to another image. Sections that unfold (▸) start
+closed; click to open them:
 
 | page | shows |
 |---|---|
 | `index.html` (home) | a box per module, a box per extension inside it: best dark-current rate, best noise, gain, verdict |
 | `modules/<module>.html` | each extension's performance and the reasons of its verdict, the phases with data, trends over time, the reviews (and a form to add one) |
-| `modules/<module>_phase<N>.html` | one commissioning phase: its datasets (labelled by time and image parameters), each with the dark current by extension, numbers, histograms and images; datasets compared; the phase's composite images, defect maps and plots |
-| `modules/<module>_<topic>.html` | tabs next to the phases, over every image of the module: **Dark current** (masked and unmasked, by image and extension, in three units; every fit), **Clusters & gain** (gain, events, cluster zoom-ins, g(n), Fe-55 composites), **Noise** (noise, baseline, crosstalk, correlated noise), **Defects** (defect maps, hot columns, CTI, serial register), **Images** (the list, with filters) |
+| `modules/<module>_phase<N>.html` | one commissioning phase: its datasets (labelled by time and image parameters), each with the dark current by extension, numbers, histograms and images; datasets compared; Phase 1 also has the traces and noise spectra; the phase's composite images, defect maps, plots and reports |
+| `modules/<module>_<topic>.html` | tabs next to the phases, over every image of the module: **Dark current** (masked and unmasked, by image and extension, in three units; every fit), **Clusters & gain** (gain, events, cluster zoom-ins, g(n), Fe-55 composites), **Noise** (noise, baseline, traces and noise spectra, crosstalk, correlated noise), **Defects** (defect maps, hot columns, CTI, serial register), **Images** (the list, with filters) |
 | `image/<file>.html` | one image: a ds9-like viewer (CCD frames, blink, zoom, scale, pixel values, row / column cuts), every CCD's numbers (fits, CTI, events, serial register), both dark-current fits, its cluster zoom-ins |
-| `campaign/*.html` | every CCD of the campaign ("all CCDs"): a grid, what needs attention, distributions, all numbers (sortable, CSV), studies over several modules, the criteria |
+| `campaign/*.html` | every CCD of the campaign ("all CCDs"): a grid, what needs attention, distributions, all numbers (sortable, CSV), studies over several modules (tables and plots), the criteria |
+| full reports | interactive pages opened from the module's pages: trace view and noise spectrum (`packet/`), dark-current series (`dc_series/`), defect map (`defects/`), serial register (`sr/`); each links back to its module |
 
-The older pages (the previous overview and the tools' / studies' index pages) are still made, in `legacy/`.
+The tools' folders (`root/`, `hist/`, `tracks/`, `scan/`, …) hold the data files (ROOT, CSV, PNG, JSON) that the pages
+show; open the pages, not the folders.
 
 **Every command and option:** [HOW_TO_USE.md](HOW_TO_USE.md).
 
@@ -56,17 +84,17 @@ number of skips), skip-resolved raw FITS files (averaged first), level-0 traces 
 
 | task | command | output |
 |---|---|---|
-| fits and clusters | `run_CICERO images.txt` | `root/`, `images/`, `summary.txt`, `fit_quality.csv`; `dc_fits/`: every image and CCD's dark-current fit, unmasked and with the clusters masked |
+| fits and clusters | `run_CICERO images.txt` | `root/`, `summary.txt`, `fit_quality.csv`; `dc_fits/`: every image and CCD's dark-current fit, unmasked and with the clusters masked (shown on the Dark current tab) |
 | gain-corrected energies (g(n)) | `... --gain-correction [pooled\|per-image\|both]` | `gain_vs_charge/`, `root_gaincorr*/` |
 | Fe-55 analysis | `... --composite --module-list modules.csv` | `composite/`: K-alpha / K-beta fits front and back per CCD, CTI, plots, `energy_summary.csv` |
-| histograms in given ranges | `... --hist pixels:-1:5 --hist clusters:5:7` | `hist/`: per image and CCD, binning chosen automatically (CSV, PNG, `index.html`) |
-| commissioning phases | `... --phase 1`, `--phase 2`, `--phase 3` | the options of that phase switched on ([commissioning plan](docs/COMMISSIONING_PLAN.md)) |
-| commissioning studies | `... --tracks`, `--illumination`, `--correlated-noise`, `--skip-variance`, `--scan auto` | their own folders: zoom-ins on tracks, LED uniformity, correlated noise, NDCMPRE, parameter scans |
+| histograms in given ranges | `... --hist pixels:-1:5 --hist clusters:5:7` | `hist/`: per image and CCD, binning chosen automatically (CSV, PNG; on the image pages) |
+| commissioning phases | `... --phase 1`, `--phase 2`, `--phase 3` | the options of that phase switched on (above; [commissioning plan](docs/COMMISSIONING_PLAN.md)) |
+| commissioning studies | `... --tracks`, `--illumination`, `--correlated-noise`, `--skip-variance`, `--scan auto` | zoom-ins on tracks (image pages, Clusters & gain tab), LED uniformity, correlated noise, NDCMPRE, parameter scans (Studies tab, Noise tab) |
 | fits only | `... --no-clusters` | no cluster files (much faster) |
 | CCDs without an electron comb | `... --gain 1.3`, `--gain EXT1=1.3,EXT4=0.82` or `--gain-file gains.json` | flagged in `summary.txt` |
-| L0 traces / PSD traces | `run_CICERO traces.txt` | `packet/` (trace view and noise spectrum per module), `L0/` |
+| L0 traces / PSD traces | `run_CICERO traces.txt` (in Phase 1: in the phase-1 list) | "Traces and noise spectra" on the Phase 1 page and Noise tab; `packet/` (trace view and noise spectrum per module), `L0/` |
 | L1 images | `run_CICERO l1.txt --l1-skips 1,10,100,1000` | `L1/`: one FITS per number of skips, noise vs N, skip variance vs NDCMPRE; standard or resetless (CTS) readout chosen automatically; then processed as images |
-| commissioning packet | `run_CICERO packet.txt --packet --module-list modules.csv` | `packet/` |
+| commissioning packet (reports only) | `run_CICERO packet.txt --packet --module-list modules.csv` | `packet/`: one report per module from its traces, PSD traces and images (no fits or clusters; `--phase` is not applied) |
 | dark current over a series | `run_CICERO series.txt --dc-series [--dc-limit X]` | `dc_series/` |
 | defect maps | `run_CICERO images.txt --defect-map` | `defects/` |
 | serial-register images | `run_CICERO sr.txt --sr` | `sr/` |
@@ -97,8 +125,8 @@ width in unbinned pixels: use it for front / back cuts).
 ## Campaigns: data arriving packet by packet
 
 ```bash
-run_CICERO packet_DM01.txt --packet --campaign ~/comm/LSM2026 --module-list modules.csv
-run_CICERO series_day3.txt --dc-series --campaign ~/comm/LSM2026
+run_CICERO day1.txt --phase 1 --campaign ~/comm/LSM2026 --module-list modules.csv
+run_CICERO series_day3.txt --phase 2 --campaign ~/comm/LSM2026
 ```
 
 With `--campaign DIR`, each run processes only inputs that are new or changed, and rebuilds the pages from
@@ -107,7 +135,8 @@ everything the folder holds. Useful flags: `--dataset NAME` (a module measured a
 `--refresh-all`.
 
 - **Campaign pages:** `campaign/` (every CCD with every tool's verdict): a module × CCD grid, what needs attention,
-  distributions, a sortable table with CSV, and the criteria.
+  distributions, a sortable table with CSV, the studies over several modules, and the criteria. A campaign
+  started with an older CICERO gets the new pages on its next run; the older pages are deleted then.
 - **Verdicts:** come from `criteria.json` (default `commissioning/criteria_default.json`). The default limits are
   placeholders until the group sets them.
 - **Reviews:** a name, a status and a comment, typed on any page, are saved into `DIR/reviews.js`. A small local
@@ -128,7 +157,7 @@ run, but parts of those chains are checked only on synthetic or injected data. D
 run_CICERO       the command
 engine/          per image: pedestal, fits, calibration, clustering chain, ROOT files; characterisation; g(n)
 clustering/      A_GMX (incl. crowded mode) and the Bayesian few-electron finder
-commissioning/   campaigns, overview pages and reviews; packet, dark-current, defect-map, SR and L0 / L1 tools;
+commissioning/   campaigns, the pages (site_pages.py, site_campaign.py) and reviews; packet, dark-current, defect-map, SR and L0 / L1 tools;
                  copies kept in sync with their sources: raw_levels/ (ccd_opt_ml DAQ decoders),
                  lsm_defects/ and lsm_composite/ (LSM_Module_Testing_Analysis)
 HOW_TO_USE.md    every command and option

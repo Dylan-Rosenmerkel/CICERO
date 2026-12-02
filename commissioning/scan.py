@@ -8,7 +8,7 @@ Numbers per image and CCD (fits and image metrics): read noise [e-], gain, dark 
 row-to-row rms, hot columns, CTI (first look), serial-register dark charge (overscan columns), events per Mpix,
 clusters.
 Outputs (out_dir/scan/): scan.csv (one line per image and CCD: the scanned values and the numbers), one PNG per key
-(a panel per number, a line per CCD), index.html.
+(a panel per number, a line per CCD), study.json (shown on campaign/studies.html).
 """
 import csv
 import datetime
@@ -107,9 +107,9 @@ def write_all(out_dir, images, keys, module_of):
         fig.savefig(png, dpi=85)
         plt.close(fig)
         pngs.append((k, png))
-    RP.write(os.path.join(out_dir, "index.html"), "Parameter scan" if keys != ["time"] else "Stability over the run",
+    RP.write(out_dir, "Parameter scan" if keys != ["time"] else "Stability over the run",
              [f"Keys: {', '.join(keys) or 'none (no header value changes between the images)'}.",
               "Every CCD's fitted numbers and image metrics against the key; one line per CCD. All values: scan.csv."],
              [(k, RP.images([p], out_dir)) for k, p in pngs])
     return [f"scan (--scan): {len(rows)} CCD-images against {', '.join(keys) or 'no varying key'} in {out_dir} "
-            f"(index.html, scan.csv)"]
+            f"(study.json, scan.csv)"]

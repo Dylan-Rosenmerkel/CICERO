@@ -14,11 +14,9 @@ Binning (written with every histogram):
            a piecewise-constant density, Knuth 2006, arXiv:physics/0605197) among the divisors of FINE up to MAX_BINS
 
 Outputs (write_all): hist/<image>_EXT<n>_<kind>_<LO>-<HI>.csv (low edge, high edge, count; '#' header lines with the
-method), a PNG of each, and hist/index.html (one page: image / CCD / range selectors, log or linear, zoom, CSV).
+method), a PNG of each (shown on the image pages and the module's Clusters & gain tab).
 """
 import csv
-import html
-import json
 import math
 import os
 
@@ -141,7 +139,7 @@ def cluster_part(path, specs):
 
 # ---- outputs -----------------------------------------------------------------------------------------------------
 def write_all(out_dir, items, specs):
-    """items: [dict(image, ext, histogram fields, spec)] -> CSV + PNG per item and index.html; returns summary lines"""
+    """items: [dict(image, ext, histogram fields, spec)] -> CSV + PNG per item; returns summary lines"""
     os.makedirs(out_dir, exist_ok=True)
     by_tag = {sp["tag"]: sp for sp in specs}
     import matplotlib
@@ -169,9 +167,7 @@ def write_all(out_dir, items, specs):
         fig.tight_layout()
         fig.savefig(os.path.join(out_dir, name + ".png"), dpi=110)
         plt.close(fig)
-    with open(os.path.join(out_dir, "index.html"), "w") as fh:
-        fh.write(page(items, specs))
-    lines = [f"histograms (--hist): {len(items)} in {out_dir} (index.html; one CSV and PNG each):"]
+    lines = [f"histograms (--hist): {len(items)} in {out_dir} (one CSV and PNG each):"]
     for sp in specs:
         sel = [it for it in items if it["spec"] == sp["tag"]]
         meth = sorted({it["method"] for it in sel})
@@ -179,61 +175,3 @@ def write_all(out_dir, items, specs):
                      f"{', '.join(meth) or '-'}")
     return lines
 
-
-def page(items, specs):
-    """one self-contained page: image / CCD / range selectors, log or linear, zoom (drag; double-click resets), CSV"""
-    data = [dict(image=it["image"], ext=it["ext"], spec=it["spec"], edges=it["edges"], counts=it["counts"], n=it["n"],
-                 note=it["note"], method=it["method"], file=it["file"]) for it in items]
-    units = {sp["tag"]: [sp["kind"], sp["unit"], sp["lo"], sp["hi"]] for sp in specs}
-    return PAGE.replace("__DATA__", json.dumps(data)).replace("__UNITS__", json.dumps(units)).replace(
-        "__TITLE__", html.escape("Histograms (--hist)"))
-
-
-PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><title>__TITLE__</title>
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<style>
-:root{--bg:#fff;--fg:#1d2330;--muted:#5d6676;--line:#d7dce3;--bar:#2a6fb0}
-@media (prefers-color-scheme:dark){:root{--bg:#15181e;--fg:#e4e7ec;--muted:#9aa3b1;--line:#343a44;--bar:#6aa6e0}}
-body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:14px system-ui,sans-serif}
-h1{font-size:18px;margin:0 0 4px} .muted{color:var(--muted)} select,button{font:inherit;margin:0 8px 8px 0}
-#plot{width:100%;height:420px;border:1px solid var(--line);border-radius:6px} #info{margin:8px 0}
-a{color:var(--bar)}
-</style></head><body>
-<h1>Histograms</h1><div class="muted">run_CICERO --hist: binning chosen per histogram (comb: edges halfway between
-whole electrons; knuth: equal-width bins, number by Knuth's rule). Drag on the plot to zoom, double-click to reset.</div>
-<div style="margin-top:12px"><select id="img"></select><select id="ext"></select><select id="spec"></select>
-<button id="log">linear y</button><a id="csv" href="#">CSV</a> · <a id="png" href="#">PNG</a></div>
-<svg id="plot"></svg><div id="info" class="muted"></div>
-<script>
-const D=__DATA__, U=__UNITS__; let logy=true, view=null;
-const $=id=>document.getElementById(id), uniq=a=>[...new Set(a)];
-function fill(sel,vals){const v=sel.value;sel.innerHTML=vals.map(x=>`<option>${x}</option>`).join("");if(vals.includes(v))sel.value=v;}
-function cur(){return D.find(d=>d.image===$("img").value&&d.ext===$("ext").value&&d.spec===$("spec").value);}
-function refresh(){fill($("img"),uniq(D.map(d=>d.image)));
- fill($("ext"),uniq(D.filter(d=>d.image===$("img").value).map(d=>d.ext)));
- fill($("spec"),uniq(D.filter(d=>d.image===$("img").value&&d.ext===$("ext").value).map(d=>d.spec)));view=null;draw();}
-function draw(){const d=cur(),s=$("plot");if(!d){s.innerHTML="";$("info").textContent="no histogram";return;}
- const u=U[d.spec],W=s.clientWidth,H=s.clientHeight,L=64,R=12,T=12,B=40,e=d.edges,c=d.counts;
- const x0=view?view[0]:e[0],x1=view?view[1]:e[e.length-1];
- const vis=c.filter((v,i)=>e[i+1]>x0&&e[i]<x1),cmax=Math.max(1,...vis);
- const fy=v=>logy?(v>0?Math.log10(v):-0.3):v, y0=logy?-0.3:0, y1=logy?Math.log10(cmax)+0.15:cmax*1.05;
- const X=v=>L+(v-x0)/(x1-x0)*(W-L-R), Y=v=>H-B-(fy(v)-y0)/(y1-y0)*(H-T-B);
- let g=`<g stroke="var(--line)">`;for(let k=0;k<=5;k++){const v=x0+k*(x1-x0)/5;g+=`<line x1="${X(v)}" x2="${X(v)}" y1="${T}" y2="${H-B}"/>`}
- g+=`</g><g fill="var(--muted)" font-size="11">`;for(let k=0;k<=5;k++){const v=x0+k*(x1-x0)/5;g+=`<text x="${X(v)}" y="${H-B+16}" text-anchor="middle">${+v.toPrecision(4)}</text>`}
- const yt=logy?[...Array(Math.floor(y1)+1).keys()].map(k=>10**k):[0,cmax/2,cmax].map(Math.round);
- for(const v of yt){if(v>0||!logy)g+=`<text x="${L-6}" y="${Y(v)+4}" text-anchor="end">${v>=1e4?v.toExponential(0):v}</text>`}
- g+=`<text x="${(L+W-R)/2}" y="${H-6}" text-anchor="middle">${u[0]==="pixels"?"pixel charge":"cluster energy"} [${u[1]}]</text></g>`;
- let p="";for(let i=0;i<c.length;i++){if(e[i+1]<=x0||e[i]>=x1)continue;const a=Math.max(X(e[i]),L),b=Math.min(X(e[i+1]),W-R);
-  if(c[i]>0||!logy)p+=`<rect x="${a}" y="${Y(c[i])}" width="${Math.max(b-a,0.5)}" height="${Math.max(H-B-Y(c[i]),0)}" fill="var(--bar)" fill-opacity="0.75"><title>${+e[i].toPrecision(6)} to ${+e[i+1].toPrecision(6)} ${u[1]}: ${c[i]}</title></rect>`}
- s.innerHTML=g+p+`<rect id="sel" fill="var(--bar)" fill-opacity="0.15" height="${H-T-B}" y="${T}" width="0"/>`;
- $("info").textContent=`${d.image} ${d.ext}: ${d.n} entries, ${c.length} bins; ${d.note}`;
- $("csv").href=d.file+".csv";$("png").href=d.file+".png";
- let start=null;const inv=px=>x0+(px-L)/(W-L-R)*(x1-x0),pos=ev=>ev.clientX-s.getBoundingClientRect().left;
- s.onmousedown=ev=>{start=pos(ev)};s.onmousemove=ev=>{if(start===null)return;const a=Math.min(start,pos(ev)),r=document.getElementById("sel");r.setAttribute("x",a);r.setAttribute("width",Math.abs(pos(ev)-start))};
- s.onmouseup=ev=>{if(start===null)return;const a=inv(Math.min(start,pos(ev))),b=inv(Math.max(start,pos(ev)));start=null;if(b-a>(x1-x0)/200){view=[a,b]};draw()};
- s.ondblclick=()=>{view=null;draw()};}
-$("img").onchange=refresh;$("ext").onchange=()=>{fill($("spec"),uniq(D.filter(d=>d.image===$("img").value&&d.ext===$("ext").value).map(d=>d.spec)));view=null;draw()};
-$("spec").onchange=()=>{view=null;draw()};$("log").onclick=()=>{logy=!logy;$("log").textContent=logy?"linear y":"log y";draw()};
-window.onresize=draw;refresh();
-</script></body></html>
-"""

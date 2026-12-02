@@ -13,7 +13,7 @@ Per CCD (run_CICERO, over the run's images):
               with the comb gain where the peaks are resolved.
 Per run: the array map (every module and CCD's mean level / the array median).
 Outputs (out_dir/illumination/): illumination.csv (per image and CCD), blocks.csv, gains_ptc.json ({acm: {EXTn: g}},
-usable as run_CICERO --gain-file), per CCD a PNG (block map, PTC), array.png, index.html.
+usable as run_CICERO --gain-file), per CCD a PNG (block map, PTC), array.png, study.json (shown on campaign/studies.html).
 """
 import csv
 import json
@@ -169,7 +169,7 @@ def write_all(out_dir, parts, acm_of, module_of):
         fig.tight_layout()
         fig.savefig(os.path.join(out_dir, "array.png"), dpi=95)
         plt.close(fig)
-    RP.write(os.path.join(out_dir, "index.html"), "Illumination (LED / hot wire)",
+    RP.write(out_dir, "Illumination (LED / hot wire)",
              ["Mean level and uniformity of the light per CCD (blocks of the active area, events removed), the array map,",
               "and the gain from photon transfer (var - noise^2 = g mean). gains_ptc.json can be given to --gain-file.",
               "Files: illumination.csv, blocks.csv, gains_ptc.json."],
@@ -180,5 +180,5 @@ def write_all(out_dir, parts, acm_of, module_of):
               ("PTC gain per CCD", RP.table(["module", "acm", "ext", "fit gain", "peaks resolved", "PTC gain (median)",
                                              "PTC gain (fit)", "PRNU k", "levels"], trows)),
               ("Block maps and photon transfer", RP.images(pngs, out_dir))])
-    return [f"illumination (--illumination): {len(rows)} CCD-images, {len(per_ccd)} CCDs in {out_dir} (index.html; "
+    return [f"illumination (--illumination): {len(rows)} CCD-images, {len(per_ccd)} CCDs in {out_dir} (study.json; "
             f"PTC gains for --gain-file: gains_ptc.json, {sum(len(v) for v in gains.values())} CCDs)"]

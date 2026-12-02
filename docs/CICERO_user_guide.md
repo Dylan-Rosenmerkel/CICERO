@@ -1,4 +1,4 @@
-# run_CICERO: user guide (2026-11-12)
+# run_CICERO: user guide (2026-12-02)
 
 `run_CICERO` (overview, clustering and layout in [README.md](../README.md); every option in
 [HOW_TO_USE.md](../HOW_TO_USE.md)): its own engine (no panaSKImg), clustering chosen per CCD, and the
@@ -10,7 +10,8 @@ and what is open: [STATUS.md](STATUS.md).
 run_CICERO INPUT [-o PARENT] [-j N] [options]       # INPUT: one file, or a .txt list (one path per line)
 run_CICERO -h            # all flags          run_CICERO -h -v     # the full guide
 ```
-Results: `PARENT/CICERO_<input name>/` (`--overwrite` to replace an existing one), `summary.txt` first.
+Results: `PARENT/CICERO_<input name>/` (`--overwrite` to replace an existing one): open `index.html`; `summary.txt`
+has the numbers as text. For the commissioning, run every list with `--phase N --campaign DIR` (section 2b).
 
 ## 1. What it takes as input
 
@@ -64,8 +65,10 @@ run_CICERO l1.txt --l1-skips 1,10,100,1000 [--l1-skip-first 20] [--no-clusters]
 ```
 run_CICERO traces.txt [--l0-no-html]
 ```
-`packet/`: the commissioning pages for the traces, as with `--packet` (one page per module: the trace view and,
-for psd_ traces, the noise spectrum; `packet/index.html` overview), also when `--packet` is not given.
+Traces and PSD traces belong to Phase 1. The module's Phase 1 page and Noise tab show them under "Traces and noise
+spectra": per extension the number of traces and PSD traces, the PSD noise σ (raw and after CDS, in ADU), the
+verdict and its reasons, and a button to the interactive **trace view and noise spectrum** (`packet/`, one page per
+module, as with `--packet`: see below). This works with or without `--packet`.
 `L0/<trace>/overview.png`, `viewer.html` (interactive, whole trace), `summary.json`; the summary lists for each trace:
 samples, pixels x skips, skip cycle, inline vs raw sums (agree = decoder and firmware consistent), quality.
 
@@ -73,9 +76,9 @@ samples, pixels x skips, skip cycle, inline vs raw sums (agree = decoder and fir
 ```
 run_CICERO packet.txt --packet --module-list modules.csv
 ```
-`packet.txt`: the packet's files in any order (traces, PSD traces, images, L1 files). Output `packet/`:
-`index.html` (one line per module: ACM, extensions, CCD names, flags; filter box, click a column title to sort) and
-one report per module `<module>_ACM<id>.html` with check boxes for its CCDs (see section 3). No clustering. Tabs
+`packet.txt`: the packet's files in any order (traces, PSD traces, images, L1 files). Output `packet/`: one report
+per module `<module>_ACM<id>.html` with check boxes for its CCDs (see section 3), opened from the module's pages. No
+fits of the images beyond the packet's own, no clustering, `--phase` not applied. Tabs
 (only those the packet has data for):
 - **Overview**: identity, files, the main numbers of every image.
 - **Trace** (the ticked CCDs one below the other): the whole trace (zoom down to single skip cycles; pedestal / signal windows shaded red / green),
@@ -93,7 +96,7 @@ run_CICERO series.txt --dc-series [--dc-limit 0.01] [--no-clusters] --module-lis
 ```
 The usual run, plus `dc_series/`: `dc_report.pdf` (summary table; one page per module: rates of its CCDs vs time;
 one page per CCD: dark charge per image (fit and 0e-/1e- counts), rate vs time with the settling fit, dark charge per
-row vs the row's waiting time), `dc_series.csv`, `index.html` + one interactive page per module `<module>_ACM<id>_dc.html` (tabs Rates, Fits, Per
+row vs the row's waiting time), `dc_series.csv`, one interactive page per module `<module>_ACM<id>_dc.html` (tabs Rates, Fits, Per
 row, Data, Method; the ticked CCDs overlaid in the plots, side by side in the tables; Fits: every image's
 pixel-charge histogram with the dark-current fit, per CCD).
 Rates in e-/pix/day: DC / (exposure + readout/2); the row fit gives the rate from the growth along the rows
@@ -122,7 +125,7 @@ Per module and image size: all images of one ACM with the same rows x columns an
 - images without an overscan: Image_4 still runs, with pedestal and noise from the active region (CTI n/a);
 - `composite_EXT<n>.fits`;
 - `defect_map.html`: the composite with the defects marked (tick boxes per type), one CCD at a time with the frame
-  slider, the defect list of that CCD (click a line to jump to it), and a tab with the scripts' figures and logs. `defects/index.html` lists the modules.
+  slider, the defect list of that CCD (click a line to jump to it), and a tab with the scripts' figures and logs.
 
 ### Serial-register images (`--sr`)
 ```
@@ -138,41 +141,54 @@ noise, gain; dark charge per read; streak lengths and start positions; a table o
 and one tab per image with the streaks marked (frame slider over the CCDs). The streak list is only in
 `sr_streaks.csv`, not on the page.
 
-## 2b. Campaigns and overview pages
+## 2b. Campaigns, phases and the pages
 
-Commissioning data arrive packet by packet. Give every packet (or list) the same `--campaign DIR`:
-- **Only new inputs are processed** (new path, or the file changed). Their results are kept in `DIR/records/`.
-- **The tools of the run rebuild their pages** from everything the campaign holds; tools not touched keep theirs.
-- **`DIR/index.html` combines every tool per CCD.**
-- **Without `--campaign`, a run stands alone:** a fresh folder with only its inputs and tools.
-
-Details, the verdicts and the criteria file are in [README.md](../README.md), section
-"Commissioning campaigns".
+Commissioning data arrive packet by packet. Give every list the same `--campaign DIR` and its phase:
 
 ```
-run_CICERO packet_DM01.txt --packet --campaign ~/comm/LSM2026 --module-list modules.csv
-run_CICERO packet_DM02.txt --packet --campaign ~/comm/LSM2026 --module-list modules.csv
-run_CICERO series.txt --dc-series --campaign ~/comm/LSM2026
-run_CICERO packet_DM01_retest.txt --packet --dataset retest --campaign ~/comm/LSM2026   # DM01 measured again
+run_CICERO day1.txt --phase 1 --campaign ~/comm/LSM2026 --module-list modules.csv   # traces, PSD traces, images
+run_CICERO day2.txt --phase 1 --campaign ~/comm/LSM2026                             # new files only
+run_CICERO series.txt --phase 2 --campaign ~/comm/LSM2026
+run_CICERO day1_retest.txt --phase 1 --dataset retest --campaign ~/comm/LSM2026     # a module measured again
 ```
 
-**Several data sets per module** (`--dataset NAME`: a second packet, a second cooldown's dark-current run, ...): each
-data set gets its own report and its own view in the tool's overview (newest first); the campaign overview shows the
-newest one per CCD and links to all of them.
+- **Only new inputs are processed** (new path, or the file changed). Their results are kept in `DIR/records/`, and
+  every page is made again from everything the campaign holds.
+- **Each `--phase N` switches on that phase's options:**
+  - every phase: A_GMX clusters, g(n)-corrected cluster files, the Fe-55 composite, defect maps;
+  - Phase 1 adds `--tracks --correlated-noise --skip-variance --scan auto`;
+  - Phase 2 adds `--dc-series --scan time`;
+  - Phase 3 adds `--scan auto --tracks`.
+  Options you type win. The images of a run land on that phase's pages; traces and PSD traces always land on Phase 1.
+- **Without `--campaign`, a run stands alone:** a fresh folder with only its inputs.
+- **Several data sets per module** (`--dataset NAME`: a second packet, a second cooldown, ...): each data set gets its
+  own reports; the newest gives the CCD's verdict.
 
-Every tool (images, packet, dark current, defect maps, SR) has an overview page, `<tool>/index.html`:
-- a module × CCD grid with pass / warn / fail verdicts from the criteria file (`criteria.json`; the default limits
-  are placeholders);
-- what needs attention, distributions against the limits, the full table (CSV), the criteria;
-- per CCD (click a cell): the reasons, the reviews, the links to the full reports and the main numbers; every other
-  number and the history over images folded below.
+**The pages.** Start at `DIR/index.html`, a box per module and extension. Every page has a bar with: home; the module
+menu and ◀ ▶ (also the keyboard arrows), which go to the same page of another module; and at the top right, **all
+CCDs**, **needs attention** and `summary.txt`. Sections that unfold (▸) start closed; click to open.
 
-Module pages link back to their overview. The campaign page's cells show read noise and gain (images, else packet),
-dark current (latest image), the dark-current rate of the series (plateau, else latest) and the serial-register
-dark-current rate, plus each CCD's review status.
+| page | what it shows |
+|---|---|
+| module **Summary** (`modules/<m>.html`) | each extension's best dark-current rate, noise, gain, CTI, serial-register charge (and the PSD σ of its traces), the reasons of its verdict; the phases with data; trends; reviews; the full reports |
+| **Phase N** (`modules/<m>_phase<N>.html`) | the phase's datasets (images of one setting taken in one go, labelled by time and parameters): dark current by extension (masked filled, unmasked open), pixel-charge histograms overlaid, a table, the fits; datasets compared in three units; Phase 1: **Traces and noise spectra**; composites and defect maps; the phase's plots and reports |
+| **Dark current** (`_dc`) | every image's extensions side by side, units per binned pixel / per unbinned pixel / rate, the spread between extensions, trends, every fit, the series report |
+| **Clusters & gain** (`_clusters`) | gain and events per image, the cluster zoom-ins, g(n), the Fe-55 composites, widths vs energy, histograms |
+| **Noise** (`_noise`) | read noise and baseline per image, **Traces and noise spectra**, the crosstalk matrix, correlated noise, skip variance, illumination |
+| **Defects** (`_defects`) | the defect maps (→ interactive defect map), hot columns, CTI, glow and serial-register charge per image, the SR report |
+| **Images** (`_images`) | every image of the module, filtered by phase, setting or text |
+| an image (`image/<file>.html`) | a ds9-like viewer (CCD frames, blink, zoom, scale, pixel values, row / column cuts), every CCD's numbers, both dark-current fits, its cluster zoom-ins; ◀ ▶ to the next image |
+| **all CCDs** (`campaign/`) | Overview (module × extension grid: verdict, the tools' letters, noise, gain, dark current; click for the module), Needs attention (every fail and warning, each with a link to the tab it is about), Distributions (any number over all CCDs against the limits), All numbers (sortable, filterable, CSV), Studies (scan, correlated noise, skip variance, illumination: their tables and plots), Criteria (the limits, the definitions, every run) |
 
-**Reviews.** Every overview (per CCD) and every module report (per tab, for the whole module or one CCD) has a review
-box: your name, a status (approved / concern / rejected / note) and a comment. Click **Add review**: the review
+Verdicts come from `criteria.json` (default `commissioning/criteria_default.json`; the limits are placeholders
+until the group sets them). A CCD's verdict is the worst over the tools (IM images, PK traces / packets, DC dark-current
+series, DF defect maps, SR serial register).
+
+The full reports (trace view and noise spectrum, dark-current series, defect map, serial register) are interactive
+pages of their own (section 3); each one links back to its module.
+
+**Reviews.** Every page (module, phase, topic tab, image, campaign) and every full report (per tab, for the whole
+module or one CCD) has a review box: your name, a status (approved / concern / rejected / note) and a comment. Click **Add review**: the review
 shows at once and is saved into the campaign folder (`DIR/reviews.js`) right away, through the review helper that
 `run_CICERO` starts in the background (any browser, also pages opened by double-click; on another computer
 `run_CICERO --campaign DIR` without input starts it), or in Chrome / Edge by the page itself (it asks for the
@@ -180,8 +196,9 @@ folder once). Otherwise the review stays on the page and is saved by itself as s
 reviews show on every page of the campaign and are listed in `DIR/reviews.csv` and `DIR/reviews.txt`. A review keeps the data and numbers it was written on; when newer data
 arrive it is marked "data changed since". Details: [README.md](../README.md), "Reviews".
 
-## 3. Using the HTML pages
+## 3. Using the full reports
 
+The full reports (`packet/`, `dc_series/`, `defects/`, `sr/`), opened from the module's pages, work as follows.
 Every page works offline (no network) in Chrome, Safari or Firefox; open it by double-click.
 - **First visit**: a blue hint line; **? Help** (top right) explains everything; Esc closes it.
 - **CCDs** (the row below the tabs, on every module page): tick the CCDs to show; **all CCDs in the module** ticks
@@ -250,7 +267,9 @@ Every page works offline (no network) in Chrome, Safari or Firefox; open it by d
 | clustering | `clustering/` (A_GMX, Bayesian few-electron finder) |
 | L0 / L1 | `commissioning/raw_data.py`; readers copied from ccd_opt_ml in `raw_levels/` (`tools/sync_from_ccd_opt_ml.py [--check]`) |
 | packet report and the module page template | `commissioning/packet_report.py`, `packet_report_template.html` |
-| campaign, verdicts, overview pages | `commissioning/campaign.py`, `overview_template.html`, `criteria_default.json`, `worker.py`, `ccd_metrics.py` |
+| campaign, verdicts | `commissioning/campaign.py`, `criteria_default.json`, `worker.py`, `ccd_metrics.py` |
+| the pages | `commissioning/site_pages.py` (home, modules, phases, topic tabs, images), `site_campaign.py` (all CCDs), `image_view.py` (viewer pictures) |
+| studies | `commissioning/tracks.py`, `illumination.py`, `correlated_noise.py`, `skip_variance.py`, `scan.py`, `histograms.py`, `report_page.py` (study.json) |
 | DC series | `commissioning/dc_series.py` |
 | defects | `commissioning/defects.py`; group scripts copied in `lsm_defects/` (`tools/sync_from_lsm_analysis.py [--check]`) |
 | SR images | `commissioning/sr_images.py` |

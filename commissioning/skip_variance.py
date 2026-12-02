@@ -11,7 +11,7 @@ Per CCD over images with different NDCMPRE: the skip variance against NDCMPRE (i
 carry the transient, then stays flat: the smallest flat NDCMPRE is the one to use).
 Level-1 data (any run with level-1 images): the curve measured directly from every skip (variance of a pixel's
 skips with the first k left out), from the L1 diagnostics (raw_data.l1_diagnostics).
-Outputs (out_dir/skip_variance/): skip_variance.csv, var_vs_ndcmpre.png, index.html.
+Outputs (out_dir/skip_variance/): skip_variance.csv, var_vs_ndcmpre.png, study.json (shown on campaign/studies.html).
 """
 import csv
 import glob
@@ -110,7 +110,7 @@ def write_all(out_dir, var_paths, avg_records, run_out):
     fig.savefig(png, dpi=95)
     plt.close(fig)
     kinds = sorted({r.get("kind") for r in rows if r.get("kind")})
-    RP.write(os.path.join(out_dir, "index.html"), "Skip variance and NDCMPRE",
+    RP.write(out_dir, "Skip variance and NDCMPRE",
              ["How many first skips to leave out (NDCMPRE) for an unbiased single-skip variance.",
               "var_ images are compared with the noise of their avg_ image to tell whether they hold variances or "
               f"standard deviations (found: {', '.join(kinds) or 'no pairs'}). Level-1 data give the curve directly."],
@@ -119,4 +119,4 @@ def write_all(out_dir, var_paths, avg_records, run_out):
               ("Level-1 data", RP.table(["level-1 image", "channel", "suggested NDCMPRE (variance within 2 % of the last)"],
                                         [[n, c, s] for n, c, _, s in l1]) if l1 else "no level-1 data in this run")])
     return [f"skip variance (--skip-variance): {len(rows)} var_ CCD-images (what they hold: {', '.join(kinds) or '-'}), "
-            f"{len(l1)} level-1 channel curve(s), in {out_dir} (index.html, skip_variance.csv)"]
+            f"{len(l1)} level-1 channel curve(s), in {out_dir} (study.json, skip_variance.csv)"]

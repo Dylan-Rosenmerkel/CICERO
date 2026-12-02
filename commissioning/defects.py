@@ -30,7 +30,7 @@ Images are grouped per ACM by size and binning (rows x columns, NPBIN x NSBIN): 
 one composite, whatever their type or number of skips (e.g. Image 2, Image 4, Image 5, 1-skip or 500-skip).
 Outputs (out_dir/defects/<module>_ACM<id>_<rows>x<cols>_<binning>/): Image_4's PNG / log, defects.csv (the defect log: one line per
 defect), composite_EXT<n>.fits, and one interactive page per module (defect_map.html: per CCD the composite with
-the defects marked, a clickable defect list; Image_4's figure and log), plus defects/index.html.
+the defects marked, a clickable defect list; Image_4's figure and log), linked from the module's Defects tab.
 """
 import glob
 import io
@@ -251,7 +251,7 @@ class _ActiveRegionPedestal:
                 setattr(m, k, v)
 
 
-def run(images, out_dir, mods_of, autoconfig_args=(), log=print, nsig=5.0, redo=None, write_index=True):
+def run(images, out_dir, mods_of, autoconfig_args=(), log=print, nsig=5.0, redo=None):
     """--defect-map on the images (all images of the campaign). redo: the new image paths - only the groups that
     contain one are made again (the others keep their folder and group.json); None = every group. Each group writes
     defects/<group>/group.json (per CCD: defect counts by type, noise, whether the persistence rules could be met),
@@ -268,8 +268,7 @@ def run(images, out_dir, mods_of, autoconfig_args=(), log=print, nsig=5.0, redo=
         size = f"{hd['NAXIS2']}x{hd['NAXIS1']}_{h0.get('NPBIN', 1) or 1}x{h0.get('NSBIN', 1) or 1}"   # whatever their type
         groups.setdefault((int(acm) if acm else 0, size), []).append((p, geo, h0))
     lines = [f"defect maps (--defect-map; images grouped by ACM, size and binning; group script Image_4 + "
-             f"defect log; {base}/index.html):"]
-    index = []
+             f"defect log; {base}/):"]
     for (acm, itype), items in sorted(groups.items()):
         files = [p for p, _, _ in items]
         kinds = sorted({image_type(p, h) for p, _, h in items})
@@ -417,7 +416,7 @@ def run(images, out_dir, mods_of, autoconfig_args=(), log=print, nsig=5.0, redo=
             w.writerows(csv_rows)
         size = PR.write_page(os.path.join(d, "defect_map.html"), name, f"{module} · ACM {acm} · {itype} · defect map",
                              f"defect map (run_CICERO --defect-map), {len(files)} image(s)", tabs, ccd_list,
-                             back="../index.html", tool="defects", module=module)
+                             tool="defects", module=module)
         nums = [[f"EXT{c + 1}", ", ".join(f"{t}: {sum(1 for r in csv_rows if r[2] == c + 1 and r[5] == t)}" for t, _ in TYPES)] for c in range(nch)]
         import json
         from datetime import datetime as _dt
@@ -425,11 +424,8 @@ def run(images, out_dir, mods_of, autoconfig_args=(), log=print, nsig=5.0, redo=
             json.dump(dict(name=name, module=module, acm=int(acm) if acm else 0, image_type=itype, kinds=kinds,
                            images=[os.path.basename(p) for p in files], ccds=group_ccds, page=f"{name}/defect_map.html",
                            note=script_note, made=_dt.now().isoformat(timespec="seconds")), fh, indent=1)
-        index.append((module, acm, itype, "4 CCDs", os.path.join(name, "defect_map.html"), [t["label"] for t in tabs], nums, size, []))
         lines.append(f"  {name}: {len(files)} image(s) ({', '.join(kinds)}), {len(csv_rows)} defects (defects.csv, defect_map.html"
                      + (", Image_4 PNG + log)" if not script_note else f"); {script_note}"))
-    if write_index:
-        PR.write_index(base, index, "Defect maps")
     return lines
 
 
@@ -439,14 +435,14 @@ FIELDS = {"bright_columns": ("bright columns", ""), "dark_columns": ("dark colum
           "columns_confirmed": ("of them confirmed in the single images", "")}
 
 
-def overview(camp, crit, path, back):
+def overview(camp, crit, d):
     """defects/index.html from every defects/<group>/group.json: one view per image size (group type), one row per
     CCD. Returns the views."""
     import json
     import campaign as CA
     sec = CA.section(crit, "defects")
     views = {}
-    for gj in sorted(glob.glob(os.path.join(os.path.dirname(path), "*", "group.json"))):
+    for gj in sorted(glob.glob(os.path.join(d, "*", "group.json"))):
         g = json.load(open(gj))
         for c in g["ccds"]:
             n = c["counts"]
@@ -465,8 +461,8 @@ def overview(camp, crit, path, back):
                 values=v, when=g.get("made", ""), links=[["defect map", g["page"]]],
                 stamp=f"{g['name']}: {len(g['images'])} image(s), last {max(g['images'], default='')}"))
     out = [dict(name=k, ccds=v, note=f"images of {k}") for k, v in sorted(views.items())]
-    views_out = CA.write_overview(path, dict(
-        title="Defect maps", sub=CA.sub_line(camp), back=back, criteria=sec,
+    views_out = CA.overview_views(dict(
+        title="Defect maps", sub=CA.sub_line(camp), criteria=sec,
         fields={k: dict(label=a, unit=b) for k, (a, b) in FIELDS.items()},
         sections=[["Defects", ["bright_columns", "dark_columns", "hot_pixels", "cold_pixels"]],
                   ["Composite", ["images", "noise_adu", "columns_candidates", "columns_confirmed", "group"]]],
