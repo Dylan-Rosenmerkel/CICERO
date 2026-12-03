@@ -306,7 +306,7 @@ clustering (--clusterer; default auto):
 commissioning phases (--phase N; options given yourself win; not with --packet):
   every phase    --clusterer agmx --gain-correction --composite --defect-map
   --phase 1      basic tests of the modules (traces, PSD traces, first images): + --tracks --correlated-noise
-                 --skip-variance --scan auto
+                 --array-noise --skip-variance --scan auto
   --phase 2      dark current: + --dc-series --scan time          (SR images: add --sr)
   --phase 3      optimisation for the science run: + --scan auto --tracks
   The phase belongs to the data: each input keeps the phase it was last given with; given again with another
@@ -373,9 +373,9 @@ PHASES = {   # --phase N: (what it is for, {option: value}); a step's own data (
     # Every phase: A_GMX clusters, g(n)-corrected cluster files, the Fe-55 composite on them, the defect maps (median
     # composite images of the images of one size, column and pixel defects)
     1: ("basic tests of the modules: --clusterer agmx --gain-correction --composite --defect-map --tracks --correlated-noise "
-        "--skip-variance --scan auto",
+        "--array-noise --skip-variance --scan auto",
         dict(clusterer="agmx", gain_correction="pooled", composite=True, defect_map=True, tracks=8, correlated_noise=True,
-             skip_variance=True, scan="auto")),
+             array_noise=True, skip_variance=True, scan="auto")),
     2: ("dark current: --clusterer agmx --gain-correction --composite --defect-map --dc-series --scan time",
         dict(clusterer="agmx", gain_correction="pooled", composite=True, defect_map=True, dc_series=True, scan="time")),
     3: ("optimisation for the science run: --clusterer agmx --gain-correction --composite --defect-map --scan auto --tracks",
@@ -506,6 +506,11 @@ def build_parser(full=False):
     g.add_argument("--correlated-noise", action="store_true",
                    help="noise correlation between channels and modules read at the same time (synchro mode) -> "
                         "correlated_noise/")
+    g.add_argument("--array-noise", action="store_true",
+                   help="every channel of the array against every other (modules read at the same time, averaged "
+                        "images and level-1 skips): correlated noise, shared noise sources and module groups, lines, "
+                        "clock alignment, crosstalk between any two CCDs (also 'below zero'), few-e coincidences -> "
+                        "array_noise/ (commissioning/array_noise.py)")
     g.add_argument("--skip-variance", action="store_true",
                    help="var_ images (with their avg_ images in the list) and level-1 data: skip variance against "
                         "NDCMPRE -> skip_variance/")
@@ -741,7 +746,7 @@ def check_request(args):
                 die(f"--hist {h}: expected pixels:LO:HI (electrons) or clusters:LO:HI (keV), with HI > LO")
         if args.packet:
             die("--packet makes the packet reports only; run --hist on the images separately")
-    studies = [f for f in ("tracks", "illumination", "correlated_noise", "skip_variance", "scan")
+    studies = [f for f in ("tracks", "illumination", "correlated_noise", "array_noise", "skip_variance", "scan")
                if getattr(args, f) not in (None, False)]
     if studies and args.packet:
         die(f"--packet makes the packet reports only; run --{studies[0].replace('_', '-')} on the images separately")
@@ -1246,7 +1251,7 @@ def histograms(run, H, final, specs, gc_dirs):
     return H.write_all(os.path.join(run.out, "hist"), items, specs) + notes
 
 
-# ---- commissioning studies (--tracks, --illumination, --correlated-noise, --skip-variance, --scan) ----
+# ---- commissioning studies (--tracks, --illumination, --correlated-noise, --array-noise, --skip-variance, --scan) ----
 def commissioning_studies(run, final, mods_of, files):
     """The studies asked for, on the images processed in this run (final: {path: record}). Each writes its own folder
     (plots, CSV, study.json for the pages); returns summary lines. A study that fails is reported and the others go on."""
@@ -1273,6 +1278,18 @@ def commissioning_studies(run, final, mods_of, files):
     if args.correlated_noise:
         import correlated_noise as CN
         jobs.append(("correlated_noise", lambda d: CN.write_all(d, images)))
+    if args.array_noise:
+        import array_noise as AN
+        import numpy as np
+        avg = [im["path"] for im in images if "_L1_" not in im["stem"]]     # not the FITS made from level-1 data
+        _, l1 = AN.find_inputs([f for f in files if "_L1_" in os.path.basename(f)])
+        g_all = {}
+        for im in images:                               # the pipeline's fitted gains (median over the images)
+            for e, c in im["ccds"].items():
+                if isinstance(c, dict) and c.get("gain"):
+                    g_all.setdefault(f"{im['acm']}/{e}", []).append(float(c["gain"]))
+        gains = {k: float(np.median(v)) for k, v in g_all.items()}
+        jobs.append(("array_noise", lambda d: AN.run(d, avg, l1, gains, args.l1_cds, log=run.say)))
     if args.skip_variance:
         import skip_variance as SV
         var_paths = [f for f in files if os.path.basename(f).startswith(("var_", "std_"))]

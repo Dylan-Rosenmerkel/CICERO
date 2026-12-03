@@ -97,6 +97,7 @@ run_CICERO scan.txt --phase 3 --campaign ~/comm/array
 run_CICERO imgs.txt --tracks                          # zoom-ins on clusters, widths vs the diffusion limit
 run_CICERO led.txt --illumination                     # LED / hot wire: uniformity, photon-transfer gain
 run_CICERO synchro.txt --correlated-noise             # noise correlation between channels and modules
+run_CICERO synchro.txt --array-noise                  # the whole array: every channel against every other (also L1)
 run_CICERO avg_and_var.txt --skip-variance            # skip variance vs NDCMPRE (avg_ and var_ images)
 run_CICERO scan.txt --scan auto                       # numbers vs every header value that changes (or KEY, or time)
 
@@ -300,8 +301,37 @@ tables, on the campaign's Studies tab (`campaign/studies.html`). Not with `--pac
 | `--tracks [N]` | `tracks/` | zoom-ins on up to N (default 8) clusters per kind (brightest, tracks, x-rays, random) per image and CCD (on the image pages and the Clusters & gain tab; click for a large view with pixel values); cluster width vs energy against the diffusion limit (1.52 px, unbinned) |
 | `--illumination` | `illumination/` | LED / hot wire: mean level and uniformity per CCD (blocks), the array map, photon-transfer gain; `gains_ptc.json` for `--gain-file` |
 | `--correlated-noise` | `correlated_noise/` | images read at the same time (start within 10 s, same size) and each image's own channels: pixel-noise correlation (charge masked) and row-to-row baseline-change correlation for every pair; slow drifts given apart |
+| `--array-noise` | `array_noise/` | every channel of the array against every other, for modules read at the same time (one ACM per module, shared clock), added over all readouts; averaged images (`avg_*`) and level-1 skips (`l1_*`). See below |
 | `--skip-variance` | `skip_variance/` | var_ images (put their avg_ images in the same list): what they hold (variance or std, from the avg_ image's noise), skip variance vs NDCMPRE; with level-1 data the curve from every skip |
 | `--scan KEY[,KEY]\|auto\|time` | `scan/` | every CCD's noise, gain, dark charge, pedestal level, CTI, serial-register dark charge, events vs header values (auto: all that change) or time (drifts) |
+
+### Array noise and crosstalk (`--array-noise`)
+
+For modules read out at the same time (one ACM per module, all on one clock): pixel k, and in level 1 skip s of pixel
+k, of every channel was read at the same moment, so every channel can be compared with every other (26 modules x 4
+CCDs = 104 channels). Give the averaged images and, if you have them, the level-1 files of the same readouts; more
+readouts make weak effects visible. Channels without a CCD are left out. One image geometry per run.
+
+```bash
+run_CICERO synchro.txt --array-noise                         # in a run (gains: the pipeline's fits)
+python commissioning/array_noise.py OUT data/ [--gains g.json] # standalone (gains measured from the images)
+```
+
+| result | file | what it tells |
+|---|---|---|
+| noise correlation | `avg_correlation.png`, `avg_pixel_corr*.csv`, `avg_baseline_corr.csv` | how much the noise of two channels moves together (pixel by pixel; within rows only; row-to-row baselines). The uncertainty comes from comparing *different* readouts, where nothing can correlate |
+| shared noise sources | `avg_modes.png` | each shared source is a pattern over the array (all channels: grounding / cryocooler; a few modules: a board, a supply); per channel the share of its noise that is shared |
+| module groups, noisy ACMs | `avg_modules.png`, `avg_modules.csv` | modules that share noise beyond the array-wide level (compare with the crate / supply / feedthrough layout; a group inside a group shows at a higher threshold); ACMs whose own CCDs share extra noise |
+| common-mode subtraction | `avg_channels.csv`, `l1_noise_vs_skips.png` | each channel's noise after subtracting its module's other CCDs, and the least possible with all other channels |
+| pickup lines | `avg_spectra.png`, `*_lines.csv` | frequencies (cycles per pixel / skip, Hz) at which modules are coherent, and which modules |
+| clock alignment | `*_alignment.png`, `*_alignment.csv` | a module read out of step with the others (in pixels; in skips from level 1) |
+| crosstalk | `avg_crosstalk.png`, `avg_crosstalk.csv` | every ordered pair, also between modules: victim shift against source charge (e- per e-, same and next pixel) and the victim's pixels below the 0 e- peak where the source has charge. Flagged only when it holds with any half-image left out (one readout finds the strong pairs; the rest stay in the CSV as candidates) |
+| negative tails, coincidences | `avg_channels.png`, `avg_coincidences.png`, `avg_pairs.csv` | channels with too many pixels below the 0 e- peak; few-electron pixels (and pixels below zero) in two channels at the same time, against chance: fake events from correlated noise or crosstalk |
+| level 1 | `l1_correlation.png`, `l1_noise_vs_skips.png`, `l1_*.csv` | the same from every skip (the pixel's charge drops out, nothing is masked): a correlation that grows with the number of skips averaged is slow common noise that averaging does not remove |
+
+The 0 e- peak measures need resolved peaks at low occupancy; for other CCDs they are left out (listed in
+`summary.json`). Test it on a simulated array with known effects:
+`python commissioning/sim_array.py SIM; python commissioning/array_noise.py RES SIM; python commissioning/sim_array.py SIM --check RES`.
 
 ### Campaigns and reviews
 
@@ -361,7 +391,7 @@ compare with earlier behaviour.
 | `root/` | cluster files, one per CCD (`panaSKImg_clustersRec_<image>_ext<n>.root`); `root_files.txt` lists them |
 | `root_gaincorr*/`, `gain_vs_charge/` | with `--gain-correction` |
 | `hist/` | with `--hist` |
-| `tracks/`, `illumination/`, `correlated_noise/`, `skip_variance/`, `scan/` | with the study of the same name: plots, CSV, `study.json` (shown on the pages) |
+| `tracks/`, `illumination/`, `correlated_noise/`, `array_noise/`, `skip_variance/`, `scan/` | with the study of the same name: plots, CSV, `study.json` (shown on the pages) |
 | `dc_fits/` | always: every image and CCD's dark-current fit unmasked and masked (shown on the pages) |
 | `composite*/` | with `--composite` (`Fe_55_Analysis_Plots/<module>/...`, `energy_summary.csv`) |
 | `fit_quality.csv` | gain, noise, dark current per CCD, errors scaled by sqrt(chi2/ndf) |

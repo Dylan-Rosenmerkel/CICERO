@@ -31,7 +31,7 @@ import numpy as np
 PHASES = {1: "Phase 1 · basic tests of the modules", 2: "Phase 2 · dark current", 3: "Phase 3 · optimisation for the science run",
           "other": "Other data (given without --phase)"}
 PHASE_TOOLS = {1: ("packet", "defects", "images"), 2: ("dc_series", "sr", "images"), 3: ("images",), "other": None}
-PHASE_STUDIES = {1: ("tracks", "hist", "correlated_noise", "skip_variance", "illumination"), 2: ("scan", "hist"),
+PHASE_STUDIES = {1: ("tracks", "hist", "correlated_noise", "array_noise", "skip_variance", "illumination"), 2: ("scan", "hist"),
                  3: ("scan", "tracks", "hist"), "other": None}
 TOPICS = [("dc", "Dark current"), ("clusters", "Clusters & gain"), ("noise", "Noise"), ("defects", "Defects"),
           ("images", "Images")]
@@ -417,6 +417,8 @@ def phase_plots(out, m, p, stems):
         S.append(("Histograms (--hist)", [x for s in stems for x in g("hist", f"{s}_*.png")]))
     if want("correlated_noise"):
         S.append(("Correlated noise", g("correlated_noise", "synchro_*.png") + [x for s in stems for x in g("correlated_noise", f"{s}.png")]))
+    if want("array_noise"):
+        S.append(("Array noise and crosstalk (--array-noise)", g("array_noise", "*.png")))
     if want("illumination"):
         S.append(("Illumination (LED / hot wire)", g("illumination", "array.png") + g("illumination", f"ccd_{m}_*.png")))
     if want("skip_variance"):
@@ -1047,12 +1049,14 @@ def write_topics(out, m, ims, ds_of, rows, nav, camp):
             corr = g("correlated_noise", "synchro_*.png") + [x for s in stems for x in g("correlated_noise", f"{s}.png")]
             illum = g("illumination", f"ccd_{m}_*.png")
             sv = g("skip_variance", "*.png")
+            arr = g("array_noise", "*.png")
             XT = [dict(n=i + 1, label=im["label"], m=im["crosstalk"]) for i, im in enumerate(ims) if im.get("crosstalk")]
             pk = packet_html(root, nav.get("packet", {}).get(m))
             body = ("<div id='c1'></div><div class='row2' id='tr'></div><h2>Numbers by image</h2><div id='mt'></div>"
                     + (f"<h2>Traces and noise spectra (level-0 traces, PSD traces)</h2>{pk}" if pk else "")
                     + "<h2>Crosstalk between the CCDs</h2><div id='xt'></div>"
                     + (f"<h2>Correlated noise (--correlated-noise)</h2>{thumbs(corr, out, root)}" if corr else "")
+                    + (f"<h2>Array noise and crosstalk (--array-noise)</h2>{thumbs(arr, out, root)}" if arr else "")
                     + (f"<h2>Skip variance against NDCMPRE (--skip-variance)</h2>{thumbs(sv, out, root)}" if sv else "")
                     + (f"<h2>Illumination (--illumination)</h2>{thumbs(illum, out, root)}" if illum else ""))
             script = "const XT=" + json.dumps(XT, default=str) + ";" + NOISE_JS
@@ -1080,7 +1084,8 @@ TOPIC_INTRO = {
     "dc": "Every image of the module: each extension's dark current with the clusters masked (filled) and unmasked (open). "
           "#n: the image's number in time order (the table and the Images tab use the same numbers).",
     "clusters": "Gain, clusters and events of every image, the zoom-ins on clusters, g(n) and the Fe-55 composites.",
-    "noise": "Read noise and baseline of every image, the crosstalk between the CCDs, correlated noise, skip variance.",
+    "noise": "Read noise and baseline of every image, the crosstalk between the CCDs, correlated noise (also over the "
+             "whole array), skip variance.",
     "defects": "The median composite images with their defects (hot and cold columns and pixels), and per image the hot "
                "columns, CTI, glow and serial-register charge.",
     "images": "Every image of the module, newest last. Click one for its page (picture, fits, numbers)."}

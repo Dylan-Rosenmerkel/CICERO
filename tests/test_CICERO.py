@@ -659,6 +659,76 @@ class Studies(unittest.TestCase):
 
 
 
+class ArrayNoise(unittest.TestCase):
+    """array_noise.py (--array-noise): its pieces, and a simulated array (sim_array.py) against what was put in."""
+
+    @classmethod
+    def setUpClass(cls):
+        for d in ("commissioning", "engine", "clustering", os.path.join("commissioning", "raw_levels")):
+            p = os.path.join(SW, d)
+            if p not in sys.path:
+                sys.path.insert(0, p)
+
+    def test_gain_fit_not_half(self):
+        """the 0 / 1 / 2 e- likelihood fit finds the gain, not half of it, also with a tail of negative pixels"""
+        import numpy as np
+        import array_noise as AN
+        rng = np.random.default_rng(4)
+        g, s = 1.3, 0.2
+        q = rng.poisson(0.01, 200000).astype(float)
+        q[:1500] = -rng.uniform(0.1, 3, 1500)                 # negative crosstalk into this CCD
+        v = g * (q + rng.normal(0, s, q.size))
+        mu, sig = AN.zero_peak(v)
+        self.assertAlmostEqual(sig / g, s, delta=0.01)
+        self.assertAlmostEqual(AN.estimate_gain(v - mu, sig, 1.0), g, delta=0.02 * g)
+
+    def test_crosstalk_bin_fit(self):
+        """a line through the bin means; a bin moved by a chance coincidence is dropped"""
+        import numpy as np
+        import array_noise as AN
+        c = -1e-3
+        q = np.array([5, 18, 55, 170, 550, 1800, 5500, 18000, 50000], float)
+        n = np.array([500, 400, 300, 200, 100, 50, 20, 8, 0], float)
+        m = c * q
+        m[6] += 3.0                                           # one bin off the line
+        b = np.stack([n, n * m, n * (m * m + 0.04), np.zeros_like(n), n * q], 1)
+        coef, err, used, dropped = AN.bin_fit(b)
+        self.assertAlmostEqual(coef, c, delta=0.02 * abs(c))
+        self.assertEqual(dropped, 1)
+
+    def test_module_groups(self):
+        """a group of half the array is a link above the array-wide level, not the level itself"""
+        import numpy as np
+        import array_noise as AN
+        rng = np.random.default_rng(5)
+        n = 20
+        u = rng.uniform(0.2, 0.4, n)
+        M = np.outer(u, u)
+        M[:10, :10] += 0.05                                   # modules 0-9 share a crate
+        mods = [str(101 + i) for i in range(n)]
+        res, _ = AN.global_residual(M, 0.01)
+        self.assertEqual(AN.groups_of(mods, res, 0.01), [mods[:10]])
+
+    def test_simulated_array(self):
+        """12 modules, 3 readouts (averaged and level 1): every injected effect found, nothing else"""
+        import contextlib
+        import io
+        import array_noise as AN
+        import sim_array as SA
+        with tempfile.TemporaryDirectory() as d:
+            sim, res = os.path.join(d, "sim"), os.path.join(d, "res")
+            with contextlib.redirect_stdout(io.StringIO()):
+                SA.simulate(sim, n_mod=12, n_readouts=3, seed=3, rows=120, active=400, overscan=40, l1_rows=8,
+                            l1_active=72, l1_skips=64)
+                avg, l1 = AN.find_inputs([sim])
+                AN.run(res, avg, l1, log=lambda *a: None)
+            for item, ok, detail in SA.check(sim, res):
+                if item.startswith("gains"):                  # small images: few 1 e- pixels per CCD
+                    self.assertIn("median 0.00", detail)
+                else:
+                    self.assertTrue(ok, f"{item}: {detail}")
+
+
 class DarkCurrentFits(unittest.TestCase):
     """native_pipeline.masked_dc_fit: the unmasked fit carries the events' charge, the masked one does not."""
 
@@ -703,9 +773,10 @@ class Phases(unittest.TestCase):
         spec = importlib.util.spec_from_loader("run_cicero_mod", loader)
         RC = importlib.util.module_from_spec(spec)
         loader.exec_module(RC)
-        a = argparse.Namespace(phase=1, packet=False, tracks=None, correlated_noise=False, skip_variance=False, scan="time")
+        a = argparse.Namespace(phase=1, packet=False, tracks=None, correlated_noise=False, array_noise=False,
+                               skip_variance=False, scan="time")
         line = RC.apply_phase(a, ["x.txt", "--phase", "1", "--scan", "time"])
-        self.assertEqual((a.tracks, a.correlated_noise, a.skip_variance, a.scan), (8, True, True, "time"))
+        self.assertEqual((a.tracks, a.correlated_noise, a.array_noise, a.skip_variance, a.scan), (8, True, True, True, "time"))
         self.assertIn("--tracks 8", line)
         b = argparse.Namespace(phase=2, packet=True, dc_series=False, scan=None)
         RC.apply_phase(b, ["x.txt", "--phase", "2", "--packet"])

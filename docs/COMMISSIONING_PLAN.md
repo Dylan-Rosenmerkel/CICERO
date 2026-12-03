@@ -25,8 +25,8 @@ run_CICERO phase3.txt      --phase 3 --campaign DIR
 - **Need an extra check?** `run_CICERO --campaign DIR --analysis my_check.py --phase N` runs your script on the
   phase's data and keeps it for later runs (see HOW_TO_USE.md, "Extra analyses").
 - **What each preset switches on.** Every preset clusters with A_GMX, writes g(n)-corrected cluster files, runs the
-  Fe-55 composite on them and makes the defect maps. Phase 1 adds `--tracks --correlated-noise --skip-variance
-  --scan auto`. Phase 2 adds `--dc-series --scan time`. Phase 3 adds `--scan auto --tracks`. Options you type
+  Fe-55 composite on them and makes the defect maps. Phase 1 adds `--tracks --correlated-noise --array-noise
+  --skip-variance --scan auto`. Phase 2 adds `--dc-series --scan time`. Phase 3 adds `--scan auto --tracks`. Options you type
   yourself win.
 - **Steps that need their own data have their own flag:** `--illumination` for LED / hot-wire images, `--sr` for
   serial-register images.
@@ -61,10 +61,10 @@ placeholders until the group sets them (`--criteria FILE`).
 | 25x630 image, 10x10, Nskip 500 (or SR image) | `run_CICERO img.txt --phase 1 --campaign DIR` (SR images: add `--sr`) | Phase 1 dataset (binned calibration); Defects tab (serial register) |
 | The whole sequence as one list | `run_CICERO packet.txt --phase 1 --campaign DIR` | Phase 1: images, traces and spectra together |
 | L1 data, resetless readout (CTS) | `run_CICERO l1.txt --phase 1 --campaign DIR --l1-skips 1,10,100,500` | the L1 images on Phase 1; `L1/`: noise vs N, diagnostics. `--l1-cds auto` (default) uses CTS when it gives the smaller pixel spread (logged); force it with `--l1-cds cts` |
-| All modules on, synchro mode | `run_CICERO synchro.txt --phase 1 --campaign DIR` | Noise tab and all CCDs → Studies: pixel and row-to-row baseline correlations between every channel and module |
+| All modules on, synchro mode | `run_CICERO synchro.txt --phase 1 --campaign DIR` (put the L1 files of the same readouts in the list too) | Noise tab and all CCDs → Studies: pixel and row-to-row baseline correlations between every channel and module; `--array-noise`: shared noise sources and module groups (compare with the ACM / crate / supply layout), pickup lines, clock alignment, crosstalk between any two CCDs, few-electron coincidences, noise vs skips averaged |
 | Anomalies: missing clocks / biases, hot pixels / columns / regions, CTI | (any image run) | all CCDs → Needs attention; the Defects tab (hot columns, CTI first look, glow, defect maps); event rate vs the other CCDs (low: a missing clock or bias?) |
 | Tracks look normal | (on in `--phase 1`) | image pages and the Clusters & gain tab: zoom-ins (brightest, tracks, x-rays, random), widths vs the diffusion limit |
-| Electronic noise (grounding) | (traces, images) | Noise tab: traces and noise spectra, read noise per image, correlated noise |
+| Electronic noise (grounding) | (traces, images) | Noise tab: traces and noise spectra, read noise per image, correlated noise; `--array-noise`: which channels share which noise, and how much common-mode subtraction would gain |
 | Single-electron resolution | `run_CICERO imgs.txt --phase 1 --scan NSAMP` (or the varied keyword) | all CCDs → Studies: noise vs the setting; `L1/` noise vs N |
 | Skip variance, NDCMPRE = 3 / 5 / 10 / 15 | `run_CICERO list.txt --phase 1 --campaign DIR` (list: the avg_ AND var_ images) | Noise tab and Studies: skip variance vs NDCMPRE; tells whether var_ holds variance or std; level-1 data give the curve directly |
 | Hot pixels / columns (>= 6 full-array images) | `run_CICERO img4.txt --phase 1 --campaign DIR` | Phase 1 and Defects tab: composite images, defect maps → interactive defect map |

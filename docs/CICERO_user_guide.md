@@ -177,7 +177,7 @@ run_CICERO day1_retest.txt --phase 1 --dataset retest --campaign ~/comm/LSM2026 
   - `--drop-analysis NAME` takes it out.
 - **Each `--phase N` switches on that phase's options:**
   - every phase: A_GMX clusters, g(n)-corrected cluster files, the Fe-55 composite, defect maps;
-  - Phase 1 adds `--tracks --correlated-noise --skip-variance --scan auto`;
+  - Phase 1 adds `--tracks --correlated-noise --array-noise --skip-variance --scan auto`;
   - Phase 2 adds `--dc-series --scan time`;
   - Phase 3 adds `--scan auto --tracks`.
   Options you type win.
@@ -291,7 +291,7 @@ Every page works offline (no network) in Chrome, Safari or Firefox; open it by d
 | campaign, verdicts | `commissioning/campaign.py`, `criteria_default.json`, `worker.py`, `ccd_metrics.py` |
 | the pages | `commissioning/site_pages.py` (home, modules, phases, topic tabs, images), `site_campaign.py` (all CCDs), `image_view.py` (viewer pictures) |
 | inputs, removal, extra analyses | `commissioning/inputs.py` (folders, `--remove`), `analyses.py` (`--analysis`) |
-| studies | `commissioning/tracks.py`, `illumination.py`, `correlated_noise.py`, `skip_variance.py`, `scan.py`, `histograms.py`, `report_page.py` (study.json) |
+| studies | `commissioning/tracks.py`, `illumination.py`, `correlated_noise.py`, `array_noise.py` (with its simulated test array `sim_array.py`), `skip_variance.py`, `scan.py`, `histograms.py`, `report_page.py` (study.json) |
 | DC series | `commissioning/dc_series.py` |
 | defects | `commissioning/defects.py`; group scripts copied in `lsm_defects/` (`tools/sync_from_lsm_analysis.py [--check]`) |
 | SR images | `commissioning/sr_images.py` |

@@ -108,6 +108,7 @@ def write(out, ccd_rows, data, mods, camp):
 
 STUDIES = [("scan", "Scan / stability (--scan): numbers against header values or time", "scan.csv"),
            ("correlated_noise", "Correlated noise between channels and modules (--correlated-noise)", "pairs.csv"),
+           ("array_noise", "Correlated noise and crosstalk over the array (--array-noise)", "avg_pairs.csv"),
            ("skip_variance", "Skip variance against NDCMPRE (--skip-variance)", "skip_variance.csv"),
            ("illumination", "Illumination (--illumination)", None)]
 
@@ -139,7 +140,7 @@ def studies_html(out):
     return (h + "<style>.study img{max-width:100%;border:1px solid var(--line);border-radius:6px;margin:6px 0}"
             ".study .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:10px}"
             ".study .warn{color:var(--warn,#b26b00);font-weight:600}.study .fail{color:var(--fail,#b3261e);font-weight:600}</style>"
-            if h else "<div class='muted'>No study over several modules yet (--scan, --correlated-noise, --skip-variance, --illumination).</div>")
+            if h else "<div class='muted'>No study over several modules yet (--scan, --correlated-noise, --array-noise, --skip-variance, --illumination).</div>")
 
 
 def criteria_html(data, metrics, fields):

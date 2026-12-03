@@ -47,7 +47,7 @@ run_CICERO phase3.txt --phase 3 --campaign ~/comm/LSM2026                       
 
 | flag | for | switches on |
 |---|---|---|
-| `--phase 1` | basic tests of the modules: level-0 traces, PSD traces, first images | A_GMX clusters, g(n) correction, Fe-55 composite, defect maps, `--tracks`, `--correlated-noise`, `--skip-variance`, `--scan auto` |
+| `--phase 1` | basic tests of the modules: level-0 traces, PSD traces, first images | A_GMX clusters, g(n) correction, Fe-55 composite, defect maps, `--tracks`, `--correlated-noise`, `--array-noise`, `--skip-variance`, `--scan auto` |
 | `--phase 2` | dark current: exposure series, continuous readout | A_GMX clusters, g(n) correction, Fe-55 composite, defect maps, `--dc-series`, `--scan time` |
 | `--phase 3` | optimisation for the science run: binning, skips, voltages | A_GMX clusters, g(n) correction, Fe-55 composite, defect maps, `--scan auto`, `--tracks` |
 
@@ -116,7 +116,8 @@ number of skips), skip-resolved raw FITS files (averaged first), level-0 traces 
 | Fe-55 analysis | `... --composite --module-list modules.csv` | `composite/`: K-alpha / K-beta fits front and back per CCD, CTI, plots, `energy_summary.csv` |
 | histograms in given ranges | `... --hist pixels:-1:5 --hist clusters:5:7` | `hist/`: per image and CCD, binning chosen automatically (CSV, PNG; on the image pages) |
 | commissioning phases | `... --phase 1`, `--phase 2`, `--phase 3` | the options of that phase switched on (above; [commissioning plan](docs/COMMISSIONING_PLAN.md)) |
-| commissioning studies | `... --tracks`, `--illumination`, `--correlated-noise`, `--skip-variance`, `--scan auto` | zoom-ins on tracks (image pages, Clusters & gain tab), LED uniformity, correlated noise, NDCMPRE, parameter scans (Studies tab, Noise tab) |
+| commissioning studies | `... --tracks`, `--illumination`, `--correlated-noise`, `--array-noise`, `--skip-variance`, `--scan auto` | zoom-ins on tracks (image pages, Clusters & gain tab), LED uniformity, correlated noise, the whole array's noise and crosstalk, NDCMPRE, parameter scans (Studies tab, Noise tab) |
+| correlated noise and crosstalk over the whole array | `... --array-noise` (averaged images and L1 skips of modules read at the same time); standalone `python commissioning/array_noise.py OUT FILES...`; simulated test array `commissioning/sim_array.py` | `array_noise/`: every channel against every other (104 x 104 for 26 modules): noise correlations, shared noise sources and module groups, pickup lines, clock alignment, crosstalk between any two CCDs (slope and pixels below the 0 e- peak), few-electron coincidences, noise vs skips averaged |
 | fits only | `... --no-clusters` | no cluster files (much faster) |
 | CCDs without an electron comb | `... --gain 1.3`, `--gain EXT1=1.3,EXT4=0.82` or `--gain-file gains.json` | flagged in `summary.txt` |
 | L0 traces / PSD traces | `run_CICERO traces.txt` (in Phase 1: in the phase-1 list) | "Traces and noise spectra" on the Phase 1 page and Noise tab; `packet/` (trace view and noise spectrum per module), `L0/` |
