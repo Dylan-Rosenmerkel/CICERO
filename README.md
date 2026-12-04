@@ -72,10 +72,9 @@ run_CICERO phase3.txt --phase 3 --campaign ~/comm/LSM2026                       
   - new images go to **Other**, a tab that appears when there is such data;
   - new traces go to Phase 1;
   - inputs already in the campaign keep their phase.
-- **Trace and PSD plots:** each phase with traces has a page `modules/<m>_phase<N>_traces.html` (button "trace and
-  PSD plots" on the phase page, also a drop-down there): every extension's trace (first 2.5 ms with the pedestal and
-  signal windows coloured, one pixel's skips) and PSD trace (samples with σ and σ_CDS, full and averaged spectrum),
-  as the basic-test script draws them. The phase pages have a bar of jump links to their sections that stays at the top.
+- **Traces and PSDs:** the buttons "Trace (interactive)" and "PSD (interactive)" on the phase page (and in its jump bar)
+  open the interactive trace view and noise spectrum of the module on that tab. The phase pages have a bar of jump
+  links to their sections that stays at the top.
 - **Phase summaries and checklist:** each phase page links to `modules/<m>_phase<N>_summary.html`, the steps of the
   commissioning plan (slides by P.P.) with the data CICERO found for each (by size, binning, skips, exposure), the
   results, and a **Normal? YES / NO** check with comments per step (✔ approved = YES, ▲ / ✖ = NO). Phase 1 adds the

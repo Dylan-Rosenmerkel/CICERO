@@ -300,10 +300,8 @@ def step_plots(out, m, p, key, files, prows):
     """(links html, [png paths]) of one step: where to look and its plots"""
     root = "../"
     links, pngs = [], []
-    if key in ("psd", "trace"):
-        if prows:
-            links.append((f"{SP.traces_page(m, p)}", "📈 trace and PSD plots"))
-        pngs = [os.path.join(out, png) for r in sorted(prows, key=lambda r: r["ext"]) for k, png, _ in r.get("plots") or [] if k == key]
+    if key in ("psd", "trace"):                          # the interactive trace view / noise spectrum
+        links += [(u, "📈 " + l) for l, u in SP.trace_links(prows, p, root) if l.lower().startswith(key)]
     stems = [x for x in files if os.path.isfile(os.path.join(out, "image", x + ".html"))]
     if stems and key not in ("noise",):
         pngs += [x for s_ in stems[-4:] for x in (os.path.join(out, "dc_fits", f"{s_}_{e}.png") for e in SP.EXTS) if os.path.isfile(x)]

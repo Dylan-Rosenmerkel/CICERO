@@ -204,7 +204,6 @@ def build(out, cores, ccd_rows, mods_of, camp, reviews, cdata=None):
     phases_of = {m: sorted({im["phase"] for im in by_mod[m]} | {r.get("phase") or 1 for r in pk.get(m, [])},
                            key=lambda p: (p == "other", str(p))) for m in mods}
     nav = dict(mods=mods, phases=phases_of, packet=pk)
-    trace_pngs(out, pk, camp)
     n_img = 0
     import phase_summary as PS
     summaries = {}
@@ -217,8 +216,6 @@ def build(out, cores, ccd_rows, mods_of, camp, reviews, cdata=None):
         write_module(out, m, ims, per_phase, rows_of.get(m, {}), nav, camp, reviews)
         for p, dss in per_phase.items():
             write_phase(out, m, p, dss, rows_of.get(m, {}), nav, camp)
-            if any((r.get("phase") or 1) == p for r in pk.get(m, [])):
-                write_traces(out, m, p, [r for r in pk[m] if (r.get("phase") or 1) == p], nav, camp)
             if p != "other":                          # the phase's checklist and its text summary
                 summaries.setdefault(p, []).append(PS.write_module(
                     out, m, p, [im for im in ims if im["phase"] == p],
@@ -569,30 +566,20 @@ PACKET_COLS = [("traces", "traces", ""), ("psd_traces", "PSD traces", ""), ("psd
                ("read_noise_e", "read noise", "e-"), ("gain", "gain", "ADU/e-")]
 
 
-def trace_pngs(out, pk, camp):
-    """the plot of every trace / PSD trace of the packet rows (trace_plots/, made once): r['plots'] = [(kind, png
-    relative to the campaign, file name)]"""
-    import trace_plots as TP
-    paths = {}
-    for q in ((camp.data.get("inputs") if camp is not None and hasattr(camp, "data") else None) or {}):
-        paths.setdefault(os.path.basename(q), q)
-    for rows in pk.values():
-        for r in rows:
-            r["plots"] = []
-            for f_ in sorted(x[0] for x in ((r.get("history") or {}).get("rows") or [])):
-                n = os.path.basename(f_)
-                if not n.startswith(("trace_", "psd_")):
-                    continue
-                try:
-                    pth = TP.png(out, paths.get(n, f_))
-                except Exception:                      # unreadable file: the numbers and the viewer stay
-                    pth = None
-                if pth:
-                    r["plots"].append(("psd" if n.startswith("psd_") else "trace", os.path.relpath(pth, out), n))
-
-
-def traces_page(m, p):
-    return f"{safe(m)}_phase{p}_traces.html"
+def trace_links(prows, phase, root):
+    """[(label, href)] of the interactive trace view and noise spectrum of a module's traces in one phase: the Trace
+    and the PSD tab of its page (packet/[phase<N>/]<module>_ACM<id>.html)"""
+    out = []
+    for r in prows or []:
+        if (r.get("phase") or 1) != phase:
+            continue
+        v = r.get("values") or {}
+        for _, href in r.get("links") or []:
+            for lab, tab, ok in (("Trace", "trace0", v.get("traces")), ("PSD", "psd", v.get("psd_traces"))):
+                x = (f"{lab} (interactive)", f"{root}packet/{href}#{tab}")
+                if ok and x not in out:
+                    out.append(x)
+    return sorted(out, key=lambda x: x[0], reverse=True)
 
 
 def packet_html(root, prows, phase=None, m=None):
@@ -621,17 +608,10 @@ def packet_html(root, prows, phase=None, m=None):
     h += "</table></div>"
     btn = "".join(f"<a class='btn' href='{root}{esc(x)}'>interactive trace view and noise spectrum{f' (phase {p})' if phase is None and len(links) > 1 else ''} →</a>"
                   for p, x in links)
-    if m is not None:
-        for p_ in sorted({r.get("phase") or 1 for r in rows}, key=str):
-            btn = (f"<a class='btn' style='border-color:var(--accent)' href='{root}modules/{traces_page(m, p_)}'>📈 trace and PSD "
-                   f"plots{f' (phase {p_})' if phase is None else ''} →</a>") + btn
-    pl = [(r["ext"], k, png, n) for r in rows for k, png, n in r.get("plots") or []]
-    drop = ""
-    if pl:
-        drop = (f"<details><summary>Trace and PSD plots ({len(pl)})</summary><div class='thumbs'>"
-                + "".join(f"<a href='{root}{esc(png)}'><img src='{root}{esc(png)}' loading='lazy'><div class='cap'>{esc(e)} · "
-                          f"{'PSD' if k == 'psd' else 'trace'} · {esc(n)}</div></a>" for e, k, png, n in sorted(pl)) + "</div></details>")
-    return (h + (f"<div class='btns'>{btn}</div>" if btn else "") + drop
+    for p_ in sorted({r.get("phase") or 1 for r in rows}, key=str):
+        btn = "".join(f"<a class='btn' style='border-color:var(--accent)' href='{esc(u)}'>📈 {esc(l)}"
+                      f"{f' (phase {p_})' if phase is None else ''} →</a>" for l, u in trace_links(rows, p_, root)) + btn
+    return (h + (f"<div class='btns'>{btn}</div>" if btn else "")
             + "<div class='muted small'>PSD σ: the noise from the power spectrum of the PSD traces (CDS: after correlated "
               "double sampling); the trace view shows the raw waveform per pixel with the integration windows.</div>")
 
@@ -952,45 +932,8 @@ def jump_bar(m, p, secs, prows, root):
     extra = ""
     if p != "other":
         extra += f"<a class='jb' href='{safe(m)}_phase{p}_summary.html'>📋 checklist</a>"
-    if any((r.get("phase") or 1) == p for r in prows or []):
-        extra += f"<a class='jb' href='{traces_page(m, p)}'>📈 trace & PSD plots</a>"
+    extra += "".join(f"<a class='jb' href='{esc(u)}'>📈 {esc(l)}</a>" for l, u in trace_links(prows, p, root))
     return ("<div class='jump'>" + "".join(f"<a href='#{i}'>{esc(l)}</a>" for i, l, ok in secs if ok) + extra + "</div>")
-
-
-def write_traces(out, m, p, rows, nav, camp):
-    """modules/<m>_phase<p>_traces.html: every extension's trace and PSD trace plotted (as the basic-test script),
-    with the numbers and the interactive viewer"""
-    root = "../"
-    ph = PHASES[p].split(" · ")[0]
-    secs, links = [], []
-    for r in sorted(rows, key=lambda r: r["ext"]):
-        e, v = r["ext"], r.get("values") or {}
-        why = "; ".join(x[2] for x in r.get("reasons") or [] if len(x) > 2) or "–"
-        for _, href in r.get("links") or []:
-            if href not in links:
-                links.append(href)
-        imgs = "".join(f"<a href='{root}{esc(png)}'><img src='{root}{esc(png)}' loading='lazy'><div class='cap'>"
-                       f"{'PSD' if k == 'psd' else 'trace'} · {esc(n)}</div></a>" for k, png, n in sorted(r.get("plots") or []))
-        secs.append(f"<h2 id='{e}'><span class='dot' style='background:{COLS.get(e, '#888')}'></span>{esc(e)} "
-                    f"<span class='small muted'>{esc(r.get('ccd') or '')}</span> <span class='chip c-{esc(r.get('verdict', 'na'))}'>"
-                    f"{esc(r.get('verdict', 'na'))}</span></h2><div class='small'>PSD σ {f(v.get('psd_sigma_adu'))} ADU · σ CDS "
-                    f"{f(v.get('psd_sigma_cds_adu'))} ADU · traces {f(v.get('traces'))} · PSD traces {f(v.get('psd_traces'))}"
-                    f"<br><span class='muted'>{esc(why)}</span></div>"
-                    + (f"<div class='thumbs big'>{imgs}</div>" if imgs else "<div class='muted small'>no plot (file not readable)</div>"))
-    body = (f"<h1>{esc(m)} · {esc(ph)} · traces and PSD</h1><div class='muted small'>As the basic-test script: the trace "
-            f"(first 2.5 ms, pedestal and signal windows coloured; one pixel's skips below) and the PSD trace (samples with σ and "
-            f"σ_CDS, full-resolution and averaged spectrum). Click a plot to enlarge; ◀ ▶ step through them.</div>"
-            f"<div class='btns'><a class='btn' href='{safe(m)}_phase{p}.html'>← {esc(ph)} page</a>"
-            + (f"<a class='btn' href='{safe(m)}_phase{p}_summary.html'>{esc(ph)} checklist →</a>" if p != "other" else "")
-            + "".join(f"<a class='btn' href='{root}packet/{esc(h)}'>interactive trace view and noise spectrum →</a>" for h in links)
-            + "".join(f"<a class='btn' href='#{r['ext']}'>{esc(r['ext'])}</a>" for r in sorted(rows, key=lambda r: r["ext"])) + "</div>"
-            + "".join(secs) + review_block(f"Reviews and notes: {ph} traces and PSD"))
-    css = ".thumbs.big a{width:calc(50% - 6px);min-width:340px}"
-    page(os.path.join(out, "modules", traces_page(m, p)), f"{m} · {ph} traces and PSD · CICERO", f"<style>{css}</style>" + body,
-         root, topbar(root, [("Home", f"{root}index.html"), (m, f"{safe(m)}.html"), (ph, f"{safe(m)}_phase{p}.html"),
-                             ("traces and PSD", None)], m, nav, "phase", p),
-         tabs(root, m, nav, p, {}), review_script(camp, m, f"phase{p}", f"{m} {ph} traces and PSD", f"whole {ph}", "traces")
-         if camp is not None else "", reviews=camp is not None)
 
 
 def basic_html(dss, p):

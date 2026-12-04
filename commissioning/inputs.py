@@ -197,7 +197,6 @@ def derived(root, path, entry):
         out += g("tracks", f"widths_{glob.escape(stem)}_*") + g("correlated_noise", glob.escape(stem) + ".png")
     if RAW_RE.search(base) or CSV_RE.match(base):
         out.append(record_path(root, "packet", base))
-        out.append(os.path.join(root, "trace_plots", base.replace(".", "_") + ".png"))
         out += g("L0", glob.escape(base.replace(".RJ45ADCDATA", "_RJ45ADCDATA")) + "*")
     if os.path.abspath(path).startswith(root + os.sep):
         out.append(os.path.abspath(path))
