@@ -83,7 +83,7 @@ NEEDED_MODULES = ("numpy", "astropy", "scipy", "numba", "skimage", "matplotlib",
 INSIDE_FLAG = "RUN_CICERO_IN_ENV"
 OUT_PREFIX = "CICERO_"
 IMAGE_EXT = (".fz", ".fits", ".fits.bz2", ".fits.gz")
-RAW_INPUT = re.compile(r"\.RJ45ADCDATA\d$")
+RAW_INPUT = re.compile(r"(?:\.RJ45ADCDATA\d|(?:^|/)(?:trace|psd)_ch\d_[^/]*\.csv)$")   # DAQ files that are not FITS
 RESERVED_AUTOCONFIG = ("--peaks", "--per-ext", "--tune", "-o", "--output", "--gain", "--cluster-threshold-e")
 DEFAULT_COMPOSITE_MACRO = os.path.join(SW_DIR, "commissioning", "lsm_composite",
                                        "MakeComposite_Fe55_Clusters_Extensions.cc")   # copy (tools/sync_from_lsm_analysis.py)
@@ -244,6 +244,8 @@ what it found and what is new, without processing:
                                          FITS files are compressed first (mean over the skips, --skip-start K)
   trace_* / psd_* .RJ45ADCDATA<ch>       level-0 traces: decoded, checked, plotted -> L0/; Phase 1 "Traces and noise
                                          spectra" (module page, Noise tab) -> trace view / noise spectrum (packet/)
+  trace_ch<k>_* / psd_ch<k>_* .csv       the same traces written as text (clk, ..., RU, RD, val; basic-test DAQ):
+                                         Phase 1 "Traces and noise spectra"; the ACM is read from the file name
   *_L1_*.RJ45ADCDATA0..3 (+ .meta)       level-1 images, binned or not: one FITS image per --l1-skips N -> L1/,
                                          then through the pipeline; noise vs N, fits side by side, diagnostics
 
@@ -440,6 +442,10 @@ def build_parser(full=False):
                         "shows what matches; with --yes their results are deleted for good (the data files are not "
                         "touched) and the pages made again. Removed inputs are not taken again without --restore")
     g.add_argument("--yes", action="store_true", help="with --remove: do it")
+    g.add_argument("--export-summary", action="store_true",
+                   help="write every module's phase summary (DIR/summaries/phase<N>/Summary_<ACM>_<module>_phase<N>.txt "
+                        "and .pdf: the steps of the plan, their data, results, checks and every comment); only the "
+                        "phase given with --phase, else all; also without INPUT")
     g.add_argument("--restore", action="store_true",
                    help="take inputs that were removed from the campaign (--remove) again")
     g.add_argument("--analysis", metavar="FILE.py", action="append", default=[],
@@ -609,6 +615,23 @@ def reviews_only(args):
             webbrowser.open(url + "index.html")
         except Exception:
             pass
+    return 0
+
+
+def export_only(args):
+    """run_CICERO --campaign DIR --export-summary [--phase N]: the phase summaries (text and PDF) with the comments as
+    they are now"""
+    if not args.campaign:
+        die("--export-summary needs --campaign DIR")
+    out = os.path.abspath(os.path.expanduser(args.campaign))
+    if not os.path.exists(os.path.join(out, "campaign.json")):
+        die(f"{out} is not a campaign folder (no campaign.json)")
+    ensure_environment(args.env)
+    import reviews as RV
+    import phase_summary as PS
+    print("\n".join(RV.refresh(out, args.reviews)))
+    print("\n".join(PS.export(out, args.phase)))
+    print(f"\nsummaries: {os.path.join(out, 'summaries')}")
     return 0
 
 
@@ -1651,6 +1674,8 @@ def render_all(run, crit, mods_of, fresh, scope, refresh=False):
 def main(argv=None):
     args = parse_args(argv)
     phase_line = apply_phase(args, sys.argv[1:] if argv is None else list(argv))
+    if args.input is None and args.export_summary and not (args.remove or args.analysis or args.drop_analysis):
+        return export_only(args)
     if args.input is None and not (args.remove or args.analysis or args.drop_analysis):
         return reviews_only(args)
     run_name, files, out, modules, report = check_request(args)
@@ -1812,6 +1837,9 @@ def main(argv=None):
     import reviews as RV
     review_lines = RV.refresh(out, args.reviews, log=run.say)
     summary(run, configs, rows, roots, tool_lines + [""] + review_lines + [""] + run.lines["comm"])
+    if args.export_summary:
+        import phase_summary as PS
+        print("\n".join(PS.export(out, args.phase, log=run.say)))
     print(f"\nresults: {out}   (open {os.path.join(out, 'index.html')})")
     url = None if args.no_review_helper else RV.ensure_helper(out, args.port, log=run.say)
     if url:

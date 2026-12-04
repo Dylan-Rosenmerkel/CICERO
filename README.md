@@ -60,7 +60,8 @@ run_CICERO phase3.txt --phase 3 --campaign ~/comm/LSM2026                       
   It leaves out DAQ binaries of averaged images, `bcfiles/`, plots, logs and earlier results, and lists what it left
   out. `--dry-run` shows all this, and what is new to the campaign, without processing anything. INPUT can also be a
   single file, or a `.txt` list of files and folders, and the list can mix every kind of file.
-- **Traces** (`trace_*`) and **PSD traces** (`psd_*`) are recognised by their names. They appear under "Traces and
+- **Traces** (`trace_*`) and **PSD traces** (`psd_*`) are recognised by their names, binary (`.RJ45ADCDATA<ch>`) or
+  text (`trace_ch<k>_<ACM>_<date>_<time>_<n>.csv`, columns `clk,...,RU,RD,val`, as the basic-test DAQ writes them). They appear under "Traces and
   noise spectra" on the phase page and the **Noise** tab, with the numbers per extension and a link to the
   interactive trace view and noise spectrum. You do not need `--packet`.
 - **The phase belongs to the data.** Give a file or folder again with another `--phase` to move it, for example a
@@ -71,6 +72,16 @@ run_CICERO phase3.txt --phase 3 --campaign ~/comm/LSM2026                       
   - new images go to **Other**, a tab that appears when there is such data;
   - new traces go to Phase 1;
   - inputs already in the campaign keep their phase.
+- **Phase summaries and checklist:** each phase page links to `modules/<m>_phase<N>_summary.html`, the steps of the
+  commissioning plan (slides by P.P.) with the data CICERO found for each (by size, binning, skips, exposure), the
+  results, and a **Normal? YES / NO** check with comments per step (✔ approved = YES, ▲ / ✖ = NO). Phase 1 adds the
+  numbers of the basic-test script (single-skip resolution in ADU and e-, calibration and resolution with many
+  skips). `campaign/phase<N>_summary.html` shows every module; every run writes
+  `summaries/phase<N>/Summary_<ACM>_<module>_phase<N>.txt` (the basic-test layout, with every comment of the phase).
+  **Export summary** on the page downloads it with the latest comments; `run_CICERO --campaign DIR --export-summary
+  [--phase N]` writes it with a PDF of the plots.
+- **Comments:** the comment panel stays on the right while you scroll (**fold** hides it) and records the section
+  you are looking at.
 - **Run the same command again as data arrive:** only new files are processed.
 - **Take data out:** `run_CICERO --campaign DIR --remove '*Image_5*'` (or a file, a folder, a `.txt` list).
   - It first lists what matches; add `--yes` to delete those results for good and remake the pages. The data files
@@ -95,7 +106,7 @@ closed; click to open them:
 | `index.html` (home) | a box per module, a box per extension inside it: best dark-current rate, best noise, gain, verdict |
 | `modules/<module>.html` | each extension's performance and the reasons of its verdict, the phases with data, trends over time, the reviews (and a form to add one) |
 | `modules/<module>_phase<N>.html` | one commissioning phase: its datasets (labelled by time and image parameters), each with the dark current by extension, numbers, histograms and images; datasets compared; Phase 1 also has the traces and noise spectra; the phase's composite images, defect maps, plots and reports |
-| `modules/<module>_<topic>.html` | tabs next to the phases, over every image of the module: **Dark current** (masked and unmasked, by image and extension, in three units; every fit), **Clusters & gain** (gain, events, cluster zoom-ins, g(n), Fe-55 composites), **Noise** (noise, baseline, traces and noise spectra, crosstalk, correlated noise), **Defects** (defect maps, hot columns, CTI, serial register), **Images** (the list, with filters) |
+| `modules/<module>_<topic>.html` | tabs next to the phases, over every image of the module: **Dark current** (clusters removed and all pixels, by image and extension, in three units; every fit), **Clusters & gain** (gain, events, cluster zoom-ins, g(n), Fe-55 composites), **Noise** (noise, baseline, traces and noise spectra, crosstalk, correlated noise), **Defects** (defect maps, hot columns, CTI, serial register), **Images** (the list, with filters) |
 | `image/<file>.html` | one image: a ds9-like viewer (CCD frames, blink, zoom, scale, pixel values, row / column cuts), every CCD's numbers (fits, CTI, events, serial register), both dark-current fits, its cluster zoom-ins |
 | `campaign/*.html` | every CCD of the campaign ("all CCDs"): a grid, what needs attention, distributions, all numbers (sortable, CSV), studies over several modules (tables and plots), the criteria |
 | full reports | interactive pages opened from the module's pages: trace view and noise spectrum (`packet/`), dark-current series (`dc_series/`), defect map (`defects/`), serial register (`sr/`); each links back to its module |
@@ -111,7 +122,7 @@ number of skips), skip-resolved raw FITS files (averaged first), level-0 traces 
 
 | task | command | output |
 |---|---|---|
-| fits and clusters | `run_CICERO images.txt` | `root/`, `summary.txt`, `fit_quality.csv`; `dc_fits/`: every image and CCD's dark-current fit, unmasked and with the clusters masked (shown on the Dark current tab) |
+| fits and clusters | `run_CICERO images.txt` | `root/`, `summary.txt`, `fit_quality.csv`; `dc_fits/`: every image and CCD's dark-current fit, with all pixels and with the clusters removed (shown on the Dark current tab) |
 | gain-corrected energies (g(n)) | `... --gain-correction [pooled\|per-image\|both]` | `gain_vs_charge/`, `root_gaincorr*/` |
 | Fe-55 analysis | `... --composite --module-list modules.csv` | `composite/`: K-alpha / K-beta fits front and back per CCD, CTI, plots, `energy_summary.csv` |
 | histograms in given ranges | `... --hist pixels:-1:5 --hist clusters:5:7` | `hist/`: per image and CCD, binning chosen automatically (CSV, PNG; on the image pages) |

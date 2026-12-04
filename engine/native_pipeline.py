@@ -1353,6 +1353,8 @@ def process_image(path, out_dir, curve=None, clusterer="threshold", thresholds="
         #         charge of the events and their surroundings.
         rec["masked_fit"] = masked_dc_fit(ps, e_img, active, fit, gain, clus_px, outputs[0][0] if outputs else None)
         rec["dc_hist"] = dc_histograms(ps, active, fit, gain, rec["masked_fit"])
+        if "error" not in rec["masked_fit"]:
+            rec["sr_profile"] = sr_profile(ps, rec["masked_fit"]["_mask"], rec["masked_fit"]["_fit"], gain, h0)
         if plots and write and "error" not in rec["masked_fit"]:
             write_masked_plots(out_dir, stem, ext, ps, active, fit, rec["masked_fit"], r, h0, args)
         rec["masked_fit"].pop("_fit", None)
@@ -1448,6 +1450,57 @@ def masked_dc_fit(ps, e_img, active, fit, gain, clus_px, src_key):
         return dict(error=f"{type(e).__name__}: {e}")
 
 
+def sr_profile(ps, fm, mf, gain, h0, n_bins=12, max_noise_e=0.35):
+    """the dark charge along the serial register: the clusters-removed pixels in n_bins column bands, lambda of each
+    band from a likelihood fit of the Poisson x Gaussian model with the zero-peak position, noise and gain held at the
+    whole-CCD fit (only lambda free; pixels from -0.7 to 3.5 e-), and a straight line through the bands. Column 0 is
+    read first (next to the output), so a band at recorded column j waited j x t_pix in the register: the slope gives
+    the rate R = slope / t_pix (t_pix = readout time / recorded pixels, an average that includes the row transfers).
+    Only with resolved peaks (noise < max_noise_e). Returns dict(x [unbinned columns from the output], lam, err, n,
+    nsbin, lam0, lam0_err, slope, slope_err [e-/pix per recorded column], t_pix, rate, rate_err) or None."""
+    try:
+        mu, sg = mf["mu"][0], mf["sigma"][0]
+        se = sg / gain
+        if not (0 < se < max_noise_e):
+            return None
+        cols = np.flatnonzero(fm.any(axis=0))
+        n_bins = int(min(n_bins, max(3, fm.sum() // 2000), len(cols) // 2))   # small images: fewer, wider bands
+        if n_bins < 3:
+            return None
+        nsbin = int(h0.get("NSBIN", 1) or 1)
+        from scipy.optimize import minimize_scalar
+        x, lam, err, nn = [], [], [], []
+        for band in np.array_split(cols, n_bins):
+            v = (ps[:, band][fm[:, band]] - mu) / gain
+            v = v[(v > -0.7) & (v < 3.5)]
+            if v.size < 150:
+                continue
+            g = [np.exp(-0.5 * ((v - k) / se) ** 2) / math.factorial(k) for k in range(4)]
+            nll = lambda t: -np.sum(np.log(sum(np.exp(k * t) * g[k] for k in range(4)) + 1e-300)) + v.size * np.exp(t)
+            r = minimize_scalar(nll, bounds=(np.log(1e-8), np.log(3.0)), method="bounded")
+            l_ = float(np.exp(r.x))
+            h = 1e-3                                      # curvature in log lambda -> error of lambda
+            c2 = (nll(r.x + h) - 2 * nll(r.x) + nll(r.x - h)) / h ** 2
+            x.append(float(band.mean()) * nsbin)
+            lam.append(l_)
+            err.append(float(l_ / np.sqrt(c2)) if c2 > 0 else float("nan"))
+            nn.append(int(v.size))
+        if len(x) < 3:
+            return None
+        xa, la, ea = np.array(x) / nsbin, np.array(lam), np.array(err)
+        ok = np.isfinite(ea) & (ea > 0)
+        (slope, lam0), cov = np.polyfit(xa[ok], la[ok], 1, w=1 / ea[ok], cov="unscaled")
+        out = dict(x=x, lam=lam, err=err, n=nn, nsbin=nsbin, lam0=float(lam0), lam0_err=float(np.sqrt(cov[1, 1])),
+                   slope=float(slope), slope_err=float(np.sqrt(cov[0, 0])), t_pix=None, rate=None, rate_err=None)
+        t0, t1, _ = readout_times(h0)
+        if t0 is not None and t1 > t0:
+            t_pix = (t1 - t0) / ps.size
+            out.update(t_pix=t_pix, rate=float(slope / t_pix), rate_err=float(np.sqrt(cov[0, 0]) / t_pix))
+        return out
+    except Exception as e:                                # the rest of the record stands
+        return dict(error=f"{type(e).__name__}: {e}")
+
+
 def dc_histograms(ps, active, fit, gain, mrec, hi_e=5.5, max_bins=400):
     """the pixel-charge histograms of both dark-current fits in electrons, for the DC-fits page (extensions overlaid):
     dict(x0, bin, n_unmasked, n_masked, counts_unmasked, counts_masked, model_unmasked, model_masked) - counts per bin
@@ -1493,24 +1546,46 @@ def write_masked_plots(out_dir, stem, ext, ps, active, fit, mrec, r, h0, args):
     import matplotlib.pyplot as plt
     os.makedirs(os.path.join(out_dir, "dc_fits"), exist_ok=True)
     g = fit["gain"][0]
-    fig, ax = plt.subplots(1, 2, figsize=(12, 4), sharey=True)
-    for a, f_, data, lab in ((ax[0], fit, ps[fit_mask(ps.shape, active, s)], "unmasked (all active pixels)"),
-                             (ax[1], mf, ps[fm], "masked (clusters + halo out)")):
+    fig, ax = plt.subplots(1, 2, figsize=(12, 4.4), sharey=True)
+    for a, f_, data, lab in ((ax[0], fit, ps[fit_mask(ps.shape, active, s)], "all pixels"),
+                             (ax[1], mf, ps[fm], "clusters removed")):
+        # as Fig. 22 of the DAMIC-M serial-register note: pixels, the Poisson x Gaussian fit and its one-electron term
+        p = [f_[k][0] for k in FIT_PARAMS]
         x0, x1 = s["x_min"], max(s["x_max"], xmax)
         bs = (s["x_max"] - s["x_min"]) / max(f_["n_bins"], 1)
         nb = max(int(round((x1 - x0) / bs)), 1)
         y, edges = np.histogram(data[(data > x0) & (data < x0 + nb * bs)], nb, (x0, x0 + nb * bs))
-        a.step(edges[:-1] / g, y, where="post", color="0.2", lw=0.8)
-        p = [f_[k][0] for k in FIT_PARAMS]
-        xs = np.linspace(s["x_min"], s["x_max"], 500)
-        a.plot(xs / g, comb_model(xs, p, s["n_peaks"]) * (bs / max((s["x_max"] - s["x_min"]) / max(f_["n_bins"], 1), 1e-12)),
-               color="#d62728", lw=1.5)
+        e = lambda v: (v - p[1]) / g                      # ADU -> e-, zero peak at 0
+        a.step(e(edges), np.r_[y, y[-1]], where="post", color="black", lw=1.0, label="Pixels")
+        xs = np.linspace(s["x_min"], s["x_max"], 600)
+        a.plot(e(xs), comb_model(xs, p, s["n_peaks"]), color="#0b1f8f", lw=2.0, label="Poisson ⊗ Gaussian fit")
+        if x1 > s["x_max"]:
+            xo = np.linspace(s["x_max"], x1, 400)
+            a.plot(e(xo), comb_model(xo, p, max(s["n_peaks"], int(np.ceil((x1 - p[1]) / g)) + 1)), color="#0b1f8f",
+                   lw=1.2, ls=":")
+        if s["n_peaks"] > 1:
+            x_all = np.linspace(x0, x1, 900)
+            one = comb_model(x_all, p, 2) - comb_model(x_all, p, 1)
+            a.plot(e(x_all), np.where(one > 0.3, one, np.nan), color="#f0a050", lw=2.0, ls=(0, (2, 1.5)),
+                   label="One-electron term")
         a.set_yscale("log")
-        a.set_ylim(0.6, max(y.max() if y.size else 10, 10) * 2.5)
-        a.set_xlabel("pixel charge [e-]")
-        a.set_title(f"{lab}\nDC {p[3] / g:.4g} +- {f_['lam'][1] / g:.2g} e-/pix, noise {p[2] / g:.3f} e-, "
-                    f"chi2/ndf {f_['chi2'] / max(f_['ndf'], 1):.2f}", fontsize=9)
-    ax[0].set_ylabel("pixels per bin")
+        a.set_ylim(0.6, max(y.max() if y.size else 10, 10) * 4)
+        a.set_xlim(e(x0), e(x1))
+        a.set_xlabel("Pixel charge [e-]")
+        lam, dlam = p[3] / g, (f_["lam"][1] or 0) / g
+        if 0 < abs(lam) < 1e-2:
+            k = int(np.floor(np.log10(abs(lam))))
+            lt = f"λ = ({lam / 10 ** k:.2f} ± {dlam / 10 ** k:.2f})×10$^{{{k}}}$ e-"
+        else:
+            lt = f"λ = {lam:.4g} ± {dlam:.2g} e-"
+        npx = int(np.sum((data > x0) & (data < x1)))
+        npx_t = f"{npx / 1e6:.3g}M" if npx >= 1e6 else f"{npx:,}"
+        a.text(0.97, 0.70, f"{lab}\n{lt}\nσ = {p[2] / g:.3f} e-\n{npx_t} pixels\nχ²/ndf = "
+               f"{f_['chi2'] / max(f_['ndf'], 1):.2f}", transform=a.transAxes, ha="right", va="top", fontsize=9,
+               linespacing=1.5)
+        a.legend(loc="upper right", fontsize=8.5, frameon=False)
+        a.tick_params(direction="in", which="both", top=True, right=True)
+    ax[0].set_ylabel(f"Pixels per {bs / g:.2g} e-")
     fig.suptitle(f"{stem} {ext}", fontsize=9)
     fig.tight_layout()
     fig.savefig(os.path.join(out_dir, "dc_fits", f"{stem}_{ext}.png"), dpi=90)

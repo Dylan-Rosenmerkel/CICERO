@@ -93,7 +93,8 @@ def image_entry(rec, mods_of, camp):
     t0, t1 = _t(m.get("DATEINI")), _t(m.get("DATEEND"))
     ro = (t1 - t0).total_seconds() if t0 and t1 else None
     p = dict(nrow=m.get("NROW"), ncol=m.get("NCOL"), npbin=int(m.get("NPBIN", 1) or 1), nsbin=int(m.get("NSBIN", 1) or 1),
-             ndcm=m.get("NDCM", m.get("NSKIPS")), exposure=_num(m.get("EXPOSURE")) or 0.0, readout=ro)
+             ndcm=m.get("NDCM", m.get("NSKIPS")), exposure=_num(m.get("EXPOSURE")) or 0.0, readout=ro,
+             ndcmpre=m.get("NDCMPRE"))
     try:
         ds = camp.dataset(rec["path"], "images") if hasattr(camp, "dataset") else None
     except Exception:
@@ -122,9 +123,10 @@ def image_entry(rec, mods_of, camp):
                        sr_dc=mt.get("lam_overscan_cols"), extra_rows_dc=mt.get("lam_extra_rows"),
                        pedestal=mt.get("baseline_level_adu"), baseline_rms=mt.get("baseline_row_rms_adu"),
                        glow=mt.get("glow_index"), saturated=mt.get("saturated_pixels"), clusters=ncl, chain=chain,
-                       hist=c.get("dc_hist") if "error" not in (c.get("dc_hist") or {"error": 1}) else None)
+                       hist=c.get("dc_hist") if "error" not in (c.get("dc_hist") or {"error": 1}) else None,
+                       sr=c.get("sr_profile") if (c.get("sr_profile") or {}).get("x") else None)
     label_t = t0.strftime("%d %b %Y %H:%M") if t0 else "time unknown"
-    return dict(stem=rec["stem"], acm=acm, module=mods_of(acm), time=str(m.get("DATEINI") or ""), t=t0, t_end=t1,
+    return dict(stem=rec["stem"], path=rec.get("path"), acm=acm, module=mods_of(acm), time=str(m.get("DATEINI") or ""), t=t0, t_end=t1,
                 label=f"{label_t} · {settings_text(p)}", params=p, phase=rec.get("phase") or "other", dataset_name=ds,
                 exts=exts, viewer=rec.get("viewer") or {}, has_tracks=bool(rec.get("tracks")),
                 tracks=rec.get("tracks") or {}, crosstalk=rec.get("crosstalk"))
@@ -203,6 +205,10 @@ def build(out, cores, ccd_rows, mods_of, camp, reviews, cdata=None):
                            key=lambda p: (p == "other", str(p))) for m in mods}
     nav = dict(mods=mods, phases=phases_of, packet=pk)
     n_img = 0
+    import phase_summary as PS
+    summaries = {}
+    for x in glob.glob(os.path.join(out, "campaign", "phase*_summary.html")):
+        os.remove(x)
     for m in mods:
         ims = sorted(by_mod[m], key=lambda x: (x["t"] or datetime.datetime.min, x["stem"]))
         per_phase = {p: datasets([im for im in ims if im["phase"] == p]) if any(im["phase"] == p for im in ims) else []
@@ -210,6 +216,10 @@ def build(out, cores, ccd_rows, mods_of, camp, reviews, cdata=None):
         write_module(out, m, ims, per_phase, rows_of.get(m, {}), nav, camp, reviews)
         for p, dss in per_phase.items():
             write_phase(out, m, p, dss, rows_of.get(m, {}), nav, camp)
+            if p != "other":                          # the phase's checklist and its text summary
+                summaries.setdefault(p, []).append(PS.write_module(
+                    out, m, p, [im for im in ims if im["phase"] == p],
+                    [r for r in pk.get(m, []) if (r.get("phase") or 1) == p], nav, camp, reviews))
         ds_of = {im["stem"]: (p, d) for p, dss in per_phase.items() for d in dss for im in d["images"]}
         for im in ims:
             write_tracks_data(out, im)
@@ -220,6 +230,13 @@ def build(out, cores, ccd_rows, mods_of, camp, reviews, cdata=None):
     import site_campaign as SC
     SC.remove_old(out)
     SC.write(out, ccd_rows, cdata or {}, mods, camp)
+    for p, infos in summaries.items():
+        PS.write_campaign(out, p, infos, camp)
+    made = {f"Summary_{x['acm']}_{safe(x['module'])}_phase{p}" for p, infos in summaries.items() for x in infos}
+    for x in glob.glob(os.path.join(out, "summaries", "phase*", "*Summary_*")):   # modules no longer in the campaign
+        if re.sub(r"\.(txt|pdf|json)$", "", os.path.basename(x)).lstrip(".") not in made:
+            os.remove(x)
+    decorate_packet_pages(out, nav)
     write_home(out, mods, by_mod, rows_of, camp)
     return (f"Home      index.html             {len(mods)} module page(s) ({len(TOPICS)} topic tabs each), "
             f"{sum(len(v) for v in phases_of.values())} phase page(s), {n_img} image page(s), campaign/ ({len(SC.CTABS)} "
@@ -261,6 +278,15 @@ button{font:inherit;cursor:pointer}
 .lbbar{display:flex;gap:10px;align-items:center;font-size:13px}.lbbar span{flex:1;color:var(--muted)}.lbbar button{border:1px solid var(--line);background:var(--bg);color:var(--fg);border-radius:6px;padding:2px 10px}
 #lbi{max-width:94vw;max-height:84vh;object-fit:contain;background:#fff}
 .btns{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.btn{border:1px solid var(--line);border-radius:8px;padding:4px 12px;background:var(--panel);color:var(--fg)}.btn:hover{border-color:var(--accent);text-decoration:none}
+#rvp{position:fixed;right:12px;top:96px;bottom:12px;width:340px;z-index:6;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 4px 18px rgba(0,0,0,.18)}
+#rvp .rvh{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line)}#rvp .rvh b{flex:1}
+#rvp .rvh button{border:1px solid var(--line);background:var(--bg);color:var(--fg);border-radius:6px;padding:1px 8px}
+#rvp .rvs{padding:4px 12px;font-size:12px;color:var(--muted)}#rvp #rv{flex:1;overflow-y:auto;padding:4px 12px 10px;border:none;margin:0}
+#rvp .swr-form{position:sticky;bottom:-10px;background:var(--panel);padding-bottom:6px}
+body.rvon main{margin-right:364px}@media (min-width:1700px){body.rvon main{margin-right:auto}}
+body:not(.rvon) #rvp{top:auto;bottom:12px;width:auto}body:not(.rvon) #rvp .rvs,body:not(.rvon) #rvp #rv{display:none}
+@media (max-width:1100px){#rvp{left:8px;right:8px;top:auto;width:auto;max-height:55vh}body.rvon main{margin-right:auto;padding-bottom:58vh}}
+@media print{#rvp{display:none}}
 .thumbs{display:flex;flex-wrap:wrap;gap:6px}.thumbs a{display:block;width:calc(25% - 6px);min-width:220px}.thumbs img{width:100%;min-width:0;margin:0}.thumbs .cap{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 """
 
@@ -285,7 +311,7 @@ function dots(groups,title,ylab,medv){const n0=groups.reduce((a,g)=>a+g.pts.leng
   s+=`<text x="${x}" y="${H-B+15}" font-size="11" text-anchor="middle" fill="var(--fg)">${esc(p.short)}</text>`;x+=step;}
   if(g.name)s+=`<text x="${(x0+x-step)/2}" y="${H-B+32}" font-size="11" text-anchor="middle" fill="var(--fg)">${esc(g.name)}</text>`;
   if(g.sub)s+=`<text x="${(x0+x-step)/2}" y="${H-B+46}" font-size="10" text-anchor="middle" fill="var(--muted)">${esc(g.sub)}</text>`;x+=step;}
- return s+`<text x="${L}" y="${H-5}" font-size="10" fill="var(--muted)">filled: clusters masked · open: unmasked · n/r: peaks not resolved (no dark current)</text></svg></div>`;}
+ return s+`<text x="${L}" y="${H-5}" font-size="10" fill="var(--muted)">filled: clusters removed · open: all pixels · n/r: peaks not resolved (no dark current)</text></svg></div>`;}
 // histograms overlaid: series [{name,c,h(dc_hist)}], tag masked|unmasked
 function hists(series,tag,title,logy=true){const W=640,H=320,L=58,R=118,T=30,B=42;const S=series.filter(q=>q.h&&q.h["counts_"+tag]);
  if(!S.length)return `<div class="muted small">no histograms</div>`;let ymax=0,ymin=1,xmax=0;
@@ -311,6 +337,19 @@ function trend(series,title,ylab){const W=640,H=260,L=62,R=60,T=28,B=40;const P=
   s+=`<path d="${q.map((p,i)=>(i?"L":"M")+X(p.t)+" "+Y(p.y)).join("")}" fill="none" stroke="${se.c}" stroke-width="1.5"/>`+q.map(p=>`<circle cx="${X(p.t)}" cy="${Y(p.y)}" r="3.5" fill="${se.c}"><title>${esc(se.name)} · ${esc(p.lab)}: ${f(p.y,4)}</title></circle>`).join("");ends.push([X(q[q.length-1].t),Y(q[q.length-1].y),se]);}
  ends.sort((a,b)=>a[1]-b[1]);for(let i=1;i<ends.length;i++)if(ends[i][1]-ends[i-1][1]<12)ends[i][1]=ends[i-1][1]+12;
  return s+ends.map(([x,y,se])=>`<text x="${x+7}" y="${y+4}" font-size="10" fill="${se.c}">${esc(se.name)}</text>`).join("")+"</svg>";}
+// dark charge along the serial register: S {ext: sr_profile}, one band per point, the straight-line fit per extension
+function srplot(S,prm){const E=Object.keys(S).sort(),W=640,H=300,L=70,R=14,T=30,B=44;const all=E.flatMap(e=>S[e].x.map((x,i)=>[x,S[e].lam[i],S[e].err[i]||0]));
+ const xmax=Math.max(...all.map(a=>a[0]))*1.05,ymax=Math.max(...all.map(a=>a[1]+a[2]))*1.15||1,nk=nice(ymax),X=x=>L+x/xmax*(W-L-R),Y=v=>H-B-(v/nk.top)*(H-T-B);
+ let s=`<svg class="ch" viewBox="0 0 ${W} ${H}" role="img" aria-label="dark charge along the serial register"><text x="${L}" y="18" font-size="13" font-weight="600" fill="var(--fg)">λ per recorded pixel along the serial register</text>`;
+ for(const v of nk.ticks)s+=`<line x1="${L}" x2="${W-R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--grid)"/><text x="${L-6}" y="${Y(v)+4}" font-size="10" text-anchor="end" fill="var(--muted)">${f(v)}</text>`;
+ const nt=nice(xmax/1.05);for(const v of nt.ticks)if(v<=xmax)s+=`<text x="${X(v)}" y="${H-B+14}" font-size="10" text-anchor="middle" fill="var(--muted)">${v}</text>`;
+ s+=`<text x="${(L+W-R)/2}" y="${H-8}" font-size="11" text-anchor="middle" fill="var(--muted)">position along the serial register [pixels from the output]</text><text transform="translate(13 ${(T+H-B)/2}) rotate(-90)" font-size="11" text-anchor="middle" fill="var(--muted)">λ [e-/pix]</text>`;
+ E.forEach((e,j)=>{const q=S[e],c=col(e),dx=(j-(E.length-1)/2)*4;q.x.forEach((x,i)=>{s+=`<line x1="${X(x)+dx}" x2="${X(x)+dx}" y1="${Y(q.lam[i]-(q.err[i]||0))}" y2="${Y(q.lam[i]+(q.err[i]||0))}" stroke="${c}"/><rect x="${X(x)+dx-3.5}" y="${Y(q.lam[i])-3.5}" width="7" height="7" fill="${c}"><title>${e} at ${Math.round(x)}: λ = ${f(q.lam[i],3)} ± ${f(q.err[i],2)} e-/pix (${q.n[i]} pixels)</title></rect>`;});
+  const x1=xmax/1.05,y=x=>q.lam0+q.slope*x/(q.nsbin||1);s+=`<line x1="${X(0)}" x2="${X(x1)}" y1="${Y(y(0))}" y2="${Y(y(x1))}" stroke="${c}" stroke-width="1.6"/>`;});
+ s+="</svg>";
+ const tb=`<table><tr><th>extension</th><th>λ₀ at the output [e-/pix]</th><th>slope [e-/pix per 1000 pixels]</th><th>R = slope / t<sub>pix</sub> [e-/s]</th></tr>`+E.map(e=>{const q=S[e],k=1000/(q.nsbin||1);
+  return `<tr><td><span class="dot" style="background:${col(e)}"></span>${e}</td><td>${f(q.lam0,3)} ± ${f(q.lam0_err,2)}</td><td>${f(q.slope*k,3)} ± ${f(q.slope_err*k,2)}</td><td>${q.rate!=null?f(q.rate,3)+" ± "+f(q.rate_err,2):"–"}</td></tr>`;}).join("")+"</table>";
+ return `<div class="row2"><div>${s}</div><div>${tb}<div class="small muted">Each point: the pixels of one band of columns, clusters removed; λ from a fit of the Poisson ⊗ Gaussian with the zero-peak position, noise and gain of the whole-CCD fit. Charge made in the serial register while the pixels ahead are read grows with the distance from the output (the slope); charge that belongs to the register pixel itself or to the active area does not. t<sub>pix</sub>: readout time / recorded pixels (${prm&&prm.nsbin>1?"binned "+prm.npbin+"x"+prm.nsbin+": a point holds "+prm.nsbin+" register pixels":"unbinned"}).</div></div></div>`;}
 // lightbox: click a thumbnail to see it large; arrows / Esc; the page stays where it was
 function lightbox(){let L=[],i=0;const o=document.createElement("div");o.id="lb";o.innerHTML=`<div class="lbin"><div class="lbbar"><button id="lbp">◀</button><span id="lbt"></span><button id="lbn">▶</button><a id="lbo" target="_blank">open</a><button id="lbx">close ✕</button></div><img id="lbi"></div>`;
  document.body.appendChild(o);const show=()=>{const a=L[i];document.getElementById("lbi").src=a.href;document.getElementById("lbt").textContent=`${i+1} / ${L.length} · ${decodeURIComponent(a.href.split("/").pop())}`;document.getElementById("lbo").href=a.href;o.style.display="flex";};
@@ -322,8 +361,14 @@ function lightbox(){let L=[],i=0;const o=document.createElement("div");o.id="lb"
 function reviewsInit(cfg){if(typeof SWR==="undefined"||!document.getElementById("rv"))return;const ch=[[cfg.whole,{}]].concat(["EXT1","EXT2","EXT3","EXT4"].map(e=>[e,{ext:e}]));
  SWR.init({campaign:cfg.campaign,root:"../",page:cfg.page,same:()=>true,onChange:()=>draw()});
  function draw(){SWR.form(document.getElementById("rv"),r=>{const t=r.target||{};return t.module===cfg.module&&(cfg.tool==="module"||t.tool===cfg.tool)&&(!cfg.page_id||t.page===cfg.page_id);},Object.assign({tool:cfg.tool,module:cfg.module},cfg.page_id?{page:cfg.page_id}:{}),"",ch,{});}draw();}
+// the comment panel: open / folded (remembered), and the section in view (the h2 above the top of the window)
+function panelInit(){const p=document.getElementById("rvp");if(!p)return;let on=true;try{on=localStorage.getItem("cicero:panel")!=="off";}catch(e){}
+ const set=v=>{on=v;document.body.classList.toggle("rvon",on);document.getElementById("rvfold").textContent=on?"fold":"✎ comments";try{localStorage.setItem("cicero:panel",on?"on":"off");}catch(e){}};
+ document.getElementById("rvfold").onclick=()=>set(!on);set(on);
+ const sec=()=>{let cur="";for(const h of document.querySelectorAll("main h2, main details>summary, main .sth>b")){if(h.closest("#rvp")||/^(Normal\?|files \(|Images \()/.test(h.textContent.trim()))continue;const r=h.getBoundingClientRect();if(r.height&&r.top<window.innerHeight*0.35)cur=h.textContent.trim().replace(/\s+/g," ").slice(0,80);}return cur;};
+ window.SWR_SECTION=sec;const upd=()=>{document.getElementById("rvsec").textContent=sec()||"the whole page";};window.addEventListener("scroll",upd,{passive:true});document.addEventListener("toggle",upd,true);upd();}
 // the top bar: module menu / arrows go to the same kind of page of another module; keyboard arrows too
-function navInit(){lightbox();const sel=document.getElementById("modsel");if(sel)sel.onchange=()=>{location.href=sel.value;};
+function navInit(){lightbox();panelInit();const sel=document.getElementById("modsel");if(sel)sel.onchange=()=>{location.href=sel.value;};
  const isel=document.getElementById("imgsel");if(isel)isel.onchange=()=>{location.href=isel.value;};
  document.addEventListener("keydown",ev=>{if(/INPUT|SELECT|TEXTAREA/.test(ev.target.tagName))return;
   const ids=document.getElementById("imgsel")?["iprev","inext"]:["mprev","mnext"];
@@ -353,7 +398,9 @@ def topbar(root, crumbs, mod=None, nav=None, kind=None, phase=None, image_nav=No
         i = mods.index(mod)
 
         def target(m):
-            if kind == "phase" and phase in nav["phases"].get(m, []):
+            if kind == "psummary" and phase in nav["phases"].get(m, []):
+                return f"{root}modules/{safe(m)}_phase{phase}_summary.html"
+            if kind in ("phase", "psummary") and phase in nav["phases"].get(m, []):
                 return f"{root}modules/{safe(m)}_phase{phase}.html"
             if kind == "topic":
                 return f"{root}modules/{safe(m)}_{phase}.html"
@@ -368,7 +415,7 @@ def topbar(root, crumbs, mod=None, nav=None, kind=None, phase=None, image_nav=No
     if image_nav:
         h.append(image_nav)
     h.append(f"<span class='right'><a href='{root}campaign/index.html'>all CCDs</a><a href='{root}campaign/attention.html'>needs "
-             f"attention</a><a href='{root}summary.txt'>summary.txt</a></span></nav>")
+             f"attention</a><a href='{root}campaign/phase1_summary.html'>phase summaries</a><a href='{root}summary.txt'>summary.txt</a></span></nav>")
     return "".join(h)
 
 
@@ -395,7 +442,11 @@ def thumbs(paths, out, root, caption=None):
 
 
 def review_block(title="Reviews and notes"):
-    return f"<h2>{esc(title)}</h2><div class='card' id='rv'></div>"
+    """the comment panel: stays on the right while the page scrolls (folds to a button); a comment records the section
+    in view"""
+    return (f"<aside id='rvp'><div class='rvh'><b>✎ {esc(title)}</b><button id='rvfold' title='fold / unfold the "
+            f"comment panel'>fold</button></div><div class='rvs'>about: <span id='rvsec'>the whole page</span></div>"
+            f"<div id='rv'></div></aside>")
 
 
 def review_script(camp, module, tool, page_label, whole, page_id=None):
@@ -491,7 +542,7 @@ def write_home(out, mods, by_mod, rows_of, camp):
             f"{sum(len(v) for v in by_mod.values())} image(s) · updated {datetime.datetime.now():%d %b %Y %H:%M} · "
             f"<span class='chip c-pass'>{nv['pass']} pass</span> <span class='chip c-warn'>{nv['warn']} warn</span> "
             f"<span class='chip c-fail'>{nv['fail']} fail</span> <span class='small'>(limits are placeholders)</span></div>"
-            f"<p class='muted small'>Each box: an extension's best (lowest) dark-current rate over its images (clusters masked, per "
+            f"<p class='muted small'>Each box: an extension's best (lowest) dark-current rate over its images (clusters removed, per "
             f"unbinned pixel per day: comparable between exposures and binnings), its best noise and latest gain, in its "
             f"verdict's colour. Click a module or an extension.</p>"
             f"<div class='mods'>{''.join(cards)}</div>"
@@ -596,8 +647,8 @@ def write_module(out, m, ims, per_phase, rows, nav, camp, reviews):
         v = r.get("verdict", "na")
         dcb, imb = best(ims, e, "rate")
         nob, imn = best(ims, e, "noise")
-        lines = [("best dark-current rate (masked)", f"{f(dcb)} e-/pix/day" + (f"<div class='muted small'>{esc(imb['label'])}</div>" if imb else "")),
-                 ("dark current, latest (masked)", f"{f(latest(ims, e, 'dc_m'))} e-/pix"),
+        lines = [("best dark-current rate (clusters removed)", f"{f(dcb)} e-/pix/day" + (f"<div class='muted small'>{esc(imb['label'])}</div>" if imb else "")),
+                 ("dark current, latest (clusters removed)", f"{f(latest(ims, e, 'dc_m'))} e-/pix"),
                  ("best noise", f"{f(nob)} e-" + (f"<div class='muted small'>{esc(imn['label'])}</div>" if imn else "")),
                  ("gain (latest)", f"{f(latest(ims, e, 'gain'), 4)} ADU/e-"),
                  ("hot columns (latest)", f(latest(ims, e, "hot_columns"))),
@@ -659,7 +710,7 @@ def write_module(out, m, ims, per_phase, rows, nav, camp, reviews):
           for im in ims if im["t"]]
     script = ("const TD=" + json.dumps(td, default=str) + ";const EXS=['EXT1','EXT2','EXT3','EXT4'];"
               "const ser=k=>EXS.map(e=>({name:e,c:col(e),pts:TD.filter(d=>d.exts[e]).map(d=>({t:d.t,y:d.exts[e][k],lab:d.lab+' · phase '+d.phase}))}));"
-              "document.getElementById('tr').innerHTML=trend(ser('rate'),'Dark-current rate (masked)','e-/pix/day')+trend(ser('dc_m'),'Dark current (masked, as fitted)','e-/binned pix')"
+              "document.getElementById('tr').innerHTML=trend(ser('rate'),'Dark-current rate, clusters removed','e-/pix/day')+trend(ser('dc_m'),'Dark current, clusters removed','e-/binned pix')"
               "+trend(ser('noise'),'Noise','e-')+trend(ser('gain'),'Gain','ADU/e-');"
               + review_script(camp, m, "module", f"module {m}", "whole module"))
     page(os.path.join(out, "modules", f"{safe(m)}.html"), f"{m} · CICERO", body, root,
@@ -732,6 +783,7 @@ def write_phase(out, m, p, dss, rows, nav, camp=None):
                                  for im in d["images"]],
                          images=[dict(stem=im["stem"], label=im["label"].split(" · ")[0]) for im in d["images"]],
                          hist={e: (latest_im["exts"].get(e) or {}).get("hist") for e in EXTS if (latest_im["exts"].get(e) or {}).get("hist")},
+                         sr={e: (latest_im["exts"].get(e) or {}).get("sr") for e in EXTS if (latest_im["exts"].get(e) or {}).get("sr")},
                          params=d["images"][0]["params"], latest=latest_im["stem"]))
     rel_tools = PHASE_TOOLS.get(p)
     rep = {k: v for k, v in tool_reports(rows).items() if rel_tools is None or k[1] in rel_tools}
@@ -766,7 +818,10 @@ def write_phase(out, m, p, dss, rows, nav, camp=None):
             + (f"{len(dss)} dataset(s) · {sum(len(d['images']) for d in dss)} image(s). A dataset: images of one setting "
                "taken in one go." if dss else "No images in this phase yet.") + "</div>"
             f"<div class='btns'><a class='btn' href='{safe(m)}.html'>← {esc(m)} summary</a>"
+            + (f"<a class='btn' style='border-color:var(--accent)' href='{safe(m)}_phase{p}_summary.html'>📋 {esc(PHASES[p].split(' · ')[0])}"
+               f" checklist and summary (export) →</a>" if p != "other" else "")
             + "".join(f"<a class='btn' href='#{d['id']}'>{esc(d['label'].split(' · ')[0])}</a>" for d in dss) + "</div>"
+            + basic_html(dss, p) +
             f"<div id='dss'></div><div id='cmp'></div>"
             + (f"<h2>Traces and noise spectra</h2>{pk_html}" if pk_html else "")
             + f"<h2>Composite images and defect maps</h2>{dm_html}"
@@ -784,20 +839,21 @@ function card(d){const mm=d.means,anyR=EX.some(e=>mm[e]&&mm[e].resolved);if(!any
  const im=d.images.map(i=>`<a href="../image/${encodeURIComponent(i.stem)}.html">${esc(i.label)}</a>`).join(" · ");
  return `<div class="card" id="${d.id}"><h3>${esc(d.label)}</h3><div class="muted">The electron peaks are not resolved (e.g. 1-skip images): no dark current is measured. Noise and gain: ${EX.filter(e=>mm[e]).map(e=>`${e} ${f(mm[e].noise)} e- / ${f(mm[e].gain,4)}`).join(" · ")}. Open the image for the picture and every number.</div><details><summary>Images (${d.images.length})</summary><div class="small">${im}</div></details></div>`;}
  const pts=EX.filter(e=>mm[e]).map(e=>({y:mm[e].resolved?mm[e].dc_m:null,e:mm[e].dc_m_sd,y2:mm[e].resolved?mm[e].dc:null,c:col(e),lab:e,short:e}));
- const tb=`<div class="tw"><table><tr><th>extension</th><th>DC masked [e-/pix]</th><th>DC unmasked</th><th>rate [e-/pix/day]</th><th>noise [e-]</th><th>gain [ADU/e-]</th><th>CTI x / y</th><th>events / Mpix</th><th>images</th></tr>${EX.filter(e=>mm[e]).map(e=>{const x=mm[e];
+ const tb=`<div class="tw"><table><tr><th>extension</th><th>DC, clusters removed [e-/pix]</th><th>DC, all pixels</th><th>rate [e-/pix/day]</th><th>noise [e-]</th><th>gain [ADU/e-]</th><th>CTI x / y</th><th>events / Mpix</th><th>images</th></tr>${EX.filter(e=>mm[e]).map(e=>{const x=mm[e];
   return `<tr><td><span class="dot" style="background:${col(e)}"></span>${e}</td><td>${x.resolved?f(x.dc_m,4)+(x.dc_m_sd!=null?" ± "+f(x.dc_m_sd,2):""):"<span class=muted>not resolved</span>"}</td><td>${x.resolved?f(x.dc,4):"–"}</td><td>${f(x.rate)}</td><td>${f(x.noise)}</td><td>${f(x.gain,4)}</td><td>${f(x.cti_x)} / ${f(x.cti_y)}</td><td>${f(x.events)}</td><td>${x.n}</td></tr>`;}).join("")}</table></div><div class="muted small">means over the dataset's images (± their spread)</div>`;
  const im=d.images.map(i=>`<a href="../image/${encodeURIComponent(i.stem)}.html">${esc(i.label)}</a>`).join(" · ");
- const hs=Object.keys(d.hist).length?hists(EX.filter(e=>d.hist[e]).map(e=>({name:e,c:col(e),h:d.hist[e]})),tag,"Pixel charge, all extensions (latest image, "+tag+")"):"";
+ const hs=Object.keys(d.hist).length?hists(EX.filter(e=>d.hist[e]).map(e=>({name:e,c:col(e),h:d.hist[e]})),tag,"Pixel charge, all extensions (latest image, "+(tag==="masked"?"clusters removed":"all pixels")+")"):"";
  return `<div class="card" id="${d.id}"><h3>${esc(d.label)}</h3><div class="row2"><div>${dots([{name:"",pts}],"Dark current by extension","dark current [e-/pix]",null)}</div><div>${hs}</div></div>${tb}
-  ${d.series.length>1?`<div class="row2">${trend(EX.map(e=>({name:e,c:col(e),pts:d.series.filter(q=>q.exts[e]&&q.t).map(q=>({t:q.t,y:q.exts[e].dc_m,lab:q.lab}))})),"Dark current (masked) over the dataset","e-/pix")}${trend(EX.map(e=>({name:e,c:col(e),pts:d.series.filter(q=>q.exts[e]&&q.t).map(q=>({t:q.t,y:q.exts[e].noise,lab:q.lab}))})),"Noise over the dataset","e-")}</div>`:""}
-  ${d.fits.length?`<h3>Dark-current fits of the latest image (unmasked | masked)</h3><div class="thumbs">${d.fits.map(x=>`<a href="../${x}"><img src="../${x}" loading="lazy"><div class="cap">${esc(x.split("_").pop().replace(".png",""))}</div></a>`).join("")}</div>`:""}
+  ${d.series.length>1?`<div class="row2">${trend(EX.map(e=>({name:e,c:col(e),pts:d.series.filter(q=>q.exts[e]&&q.t).map(q=>({t:q.t,y:q.exts[e].dc_m,lab:q.lab}))})),"Dark current (clusters removed) over the dataset","e-/pix")}${trend(EX.map(e=>({name:e,c:col(e),pts:d.series.filter(q=>q.exts[e]&&q.t).map(q=>({t:q.t,y:q.exts[e].noise,lab:q.lab}))})),"Noise over the dataset","e-")}</div>`:""}
+  ${d.fits.length?`<h3>Dark-current fits of the latest image (all pixels | clusters removed)</h3><div class="thumbs">${d.fits.map(x=>`<a href="../${x}"><img src="../${x}" loading="lazy"><div class="cap">${esc(x.split("_").pop().replace(".png",""))}</div></a>`).join("")}</div>`:""}
+  ${Object.keys(d.sr||{}).length?`<details><summary>Dark charge along the serial register (latest image)</summary>${srplot(d.sr,d.params)}</details>`:""}
   <details><summary>Images (${d.images.length})</summary><div class="small">${im}</div></details></div>`;}
-function draw(){if(!DS.length)return;document.getElementById("dss").innerHTML=`<h2>Datasets <span class="small muted">histograms: <select id="tg"><option value="masked">masked</option><option value="unmasked">unmasked</option></select></span></h2>`+DS.map(card).join("");
+function draw(){if(!DS.length)return;document.getElementById("dss").innerHTML=`<h2>Datasets <span class="small muted">histograms: <select id="tg"><option value="masked">clusters removed</option><option value="unmasked">all pixels</option></select></span></h2>`+DS.map(card).join("");
  const tg=document.getElementById("tg");tg.value=tag;tg.onchange=()=>{tag=tg.value;draw();};
  if(DS.length>1){const c=document.getElementById("cmp");const u=document.getElementById("unit")?.value||"bin";
   const groups=DS.map((d,i)=>({name:`#${i+1}`,sub:`${d.params.npbin}x${d.params.nsbin} · ${d.params.ndcm} sk`,pts:EX.filter(e=>d.means[e]).map(e=>({y:d.means[e].resolved?unit(d,d.means[e].dc_m):null,e:null,c:col(e),lab:`#${i+1} ${e}`,short:e.replace("EXT","")}))}));
-  c.innerHTML=`<h2>Datasets compared <span class="small muted">units: <select id="unit"><option value="bin">per binned pixel (as fitted)</option><option value="pix">per unbinned pixel (/ NPBIN × NSBIN)</option><option value="rate">rate per unbinned pixel per day</option></select></span></h2>`
-   +dots(groups,"Dark current (masked) by dataset and extension",ul(),null)+`<div class="small muted">${DS.map((d,i)=>`#${i+1}: <a href="#${d.id}">${esc(d.label)}</a>`).join("<br>")}</div>`
+  c.innerHTML=`<h2>Datasets compared <span class="small muted">units: <select id="unit"><option value="bin">per recorded pixel</option><option value="pix">per unbinned pixel (/ NPBIN × NSBIN)</option><option value="rate">rate per unbinned pixel per day</option></select></span></h2>`
+   +dots(groups,"Dark current (clusters removed) by dataset and extension",ul(),null)+`<div class="small muted">${DS.map((d,i)=>`#${i+1}: <a href="#${d.id}">${esc(d.label)}</a>`).join("<br>")}</div>`
    +`<div class="small muted">Units: plain divisions, no model; charge that does not grow with binning or time (serial register, readout) stays in the number.</div>`;
   const us=document.getElementById("unit");us.value=u;us.onchange=draw;}}
 draw();""".replace("__DATA__", json.dumps(data, default=str)) + (
@@ -805,6 +861,60 @@ draw();""".replace("__DATA__", json.dumps(data, default=str)) + (
     page(os.path.join(out, "modules", f"{safe(m)}_phase{p}.html"), f"{m} · {PHASES[p]} · CICERO", body, root,
          topbar(root, [("Home", f"{root}index.html"), (m, f"{safe(m)}.html"), (PHASES[p].split(" · ")[0], None)], m, nav, "phase", p),
          tabs(root, m, nav, p, counts), script, reviews=camp is not None)
+
+
+SITEBAR_CSS = """#sitebar nav.top{position:static;display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;padding:8px 16px;
+background:var(--panel);border-bottom:1px solid var(--line)}#sitebar a{color:var(--accent);text-decoration:none}#sitebar .home{font-weight:700}
+#sitebar .crumb{color:var(--muted)}#sitebar .crumb a,#sitebar .crumb b{color:var(--fg)}#sitebar .sw{display:inline-flex;align-items:center;gap:4px}
+#sitebar .arr{display:inline-block;border:1px solid var(--line);border-radius:6px;padding:0 8px;color:var(--fg);background:var(--bg)}
+#sitebar .arr.off{opacity:.35;pointer-events:none}#sitebar .right{margin-left:auto;display:flex;gap:12px;font-size:13px}
+#sitebar .tabs{display:flex;gap:4px;flex-wrap:wrap;padding:8px 16px 0}#sitebar .tabs a{border:1px solid var(--line);border-bottom:none;
+border-radius:8px 8px 0 0;padding:5px 12px;color:var(--fg);background:var(--bg)}#sitebar .tabs a.on{background:var(--accent);color:#fff;
+border-color:var(--accent)}#sitebar .tabs .tsep{width:14px}#sitebar .tabs a.off{opacity:.4;pointer-events:none}@media print{#sitebar{display:none}}"""
+
+
+def decorate_packet_pages(out, nav):
+    """the trace and noise-spectrum pages (packet/, packet/phase<N>/): the site's top bar and tabs above them, so
+    they look like the other pages and lead back to their phase"""
+    done = set()
+    for m, rows in (nav.get("packet") or {}).items():
+        for r in rows:
+            for _, href in r.get("links") or []:
+                n = r.get("phase") or 1
+                path = os.path.join(out, "packet", href)
+                if path in done or not os.path.isfile(path):
+                    continue
+                done.add(path)
+                root = "../" * (href.count("/") + 1)
+                bar = (topbar(root, [("Home", f"{root}index.html"), (m, f"{root}modules/{safe(m)}.html"),
+                                     (PHASES[n].split(" · ")[0], f"{root}modules/{safe(m)}_phase{n}.html"),
+                                     ("traces and noise spectra", None)], m, nav, "phase", n)
+                       + tabs(root, m, nav, n, {}))
+                block = (f"<!--site--><style>{SITEBAR_CSS}</style><div id='sitebar'>{bar}</div><script>(()=>{{const s="
+                         f"document.getElementById('modsel');if(s)s.onchange=()=>{{location.href=s.value;}};}})();</script><!--/site-->")
+                html_ = open(path).read()
+                html_ = re.sub(r"<!--site-->.*?<!--/site-->", "", html_, flags=re.S)
+                html_ = html_.replace("<body>", "<body>" + block, 1)
+                with open(path, "w") as fh:
+                    fh.write(html_)
+
+
+def basic_html(dss, p):
+    """Phase 1: the numbers of the basic-test script (commissioning_basictest.py) from this phase's images"""
+    if p != 1:
+        return ""
+    import phase_summary as PS
+    b = PS.basic_numbers([im for d in dss for im in d["images"]])
+    if not b:
+        return ""
+    return ("<h2>Basic test results</h2><div class='tw'><table><tr><th>extension</th><th>single-skip resolution [ADU]</th>"
+            f"<th>single-skip resolution [e-]</th><th>{b['nskips'] or '–'} skips: calibration [ADU/e-]</th>"
+            f"<th>{b['nskips'] or '–'} skips: resolution [e-]</th></tr>"
+            + "".join(f"<tr><td><span class='dot' style='background:{COLS[r['ext']]}'></span>{r['ext']}</td><td>{f(r['single_adu'])}</td>"
+                      f"<td>{f(r['single_e'])}{'' if r['single_e_gain'] == 'many-skip' else ' <span class=muted>(prior gain)</span>'}</td>"
+                      f"<td>{f(r['gain'], 4)}</td><td>{f(r['res_e'])}</td></tr>" for r in b["rows"])
+            + f"</table></div><div class='small muted'>As commissioning_basictest.py: the single-skip noise of {esc(b['single'] or '–')} "
+              f"in ADU, converted to e- with the gain measured on {esc(b['multi'] or '–')}.</div>")
 
 
 # ---- image page ----------------------------------------------------------------------------------------------------
@@ -823,7 +933,7 @@ def write_image(out, m, im, ims, i, ds, nav, camp=None):
               (im["label"].split(" · ")[0], None)]
     hist_pngs = sorted(glob.glob(os.path.join(out, "hist", f"{im['stem']}_*.png")))
     fits_pngs = [x for x in (os.path.join(out, "dc_fits", f"{im['stem']}_{e}.png") for e in EXTS) if os.path.isfile(x)]
-    pdfs = " · ".join(f"<a href='{root}plots/{esc(im['stem'])}_FitDarkCurrentProcess_DCfit{t}_{e}.pdf'>{e}{' masked' if t else ''}</a>"
+    pdfs = " · ".join(f"<a href='{root}plots/{esc(im['stem'])}_FitDarkCurrentProcess_DCfit{t}_{e}.pdf'>{e}{' (clusters removed)' if t else ''}</a>"
                       for e in EXTS if e in im["exts"] for t in ("", "_masked"))
     extras = ""
     if hist_pngs:
@@ -838,7 +948,7 @@ def write_image(out, m, im, ims, i, ds, nav, camp=None):
         fp = os.path.join(out, v["file"])                    # page opened from disk read the pixels of a file
         if os.path.isfile(fp):
             viewer[e] = dict(v, src="data:image/png;base64," + base64.b64encode(open(fp, "rb").read()).decode())
-    data = dict(viewer=viewer, exts=im["exts"], stem=im["stem"])
+    data = dict(viewer=viewer, exts=im["exts"], stem=im["stem"], params=im["params"])
     phase_url = f"{root}modules/{safe(m)}_phase{p}.html" + (f"#{d['id']}" if d else "")
     body = (f"<h1>{esc(im['label'])}</h1><div class='muted small'>{esc(m)} · {esc(PHASES[p])}"
             + (f" · dataset {esc(d['label'])}" if d else "") + f" · file {esc(im['stem'])}</div>"
@@ -847,19 +957,21 @@ def write_image(out, m, im, ims, i, ds, nav, camp=None):
             f"<h2>Image</h2>{VIEWER_HTML}"
             f"<h2>Numbers by extension</h2><div class='tw' id='nums'></div>"
             f"<h2>Dark-current fits</h2><div class='row2'><div id='hm'></div><div id='hu'></div></div>"
-            f"<h3>Each extension's fits (unmasked | masked)</h3>{thumbs(fits_pngs, out, root, lambda x: x.rsplit('_', 1)[-1][:-4])}"
-            f"<div class='small'>PDFs: {pdfs}</div>{extras}" + review_block("Reviews and notes: this image"))
+            f"<h3>Each extension's fits (all pixels | clusters removed)</h3>{thumbs(fits_pngs, out, root, lambda x: x.rsplit('_', 1)[-1][:-4])}"
+            f"<div class='small'>PDFs: {pdfs}</div><div id='srp'></div>{extras}" + review_block("Reviews and notes: this image"))
     script = (r"const IM=__DATA__;" + VIEWER_JS + r"""
 const EX=["EXT1","EXT2","EXT3","EXT4"].filter(e=>IM.exts[e]);
-const R=[["dark current, clusters masked [e-/pix]",x=>x.resolved?f(x.dc_m,4)+" ± "+f(x.dc_m_err,2):"not resolved"],["dark current, unmasked [e-/pix]",x=>x.resolved?f(x.dc,4)+" ± "+f(x.dc_err,2):"–"],
- ["chi2/ndf masked / unmasked",x=>f(x.chi2_m)+" / "+f(x.chi2)],["pixels masked [%]",x=>f(x.masked_pct)],["dark-current rate [e-/pix/day]",x=>f(x.rate)],["noise [e-]",x=>f(x.noise)],["gain [ADU/e-]",x=>f(x.gain,5)],
+const R=[["dark current, clusters removed [e-/pix]",x=>x.resolved?f(x.dc_m,4)+" ± "+f(x.dc_m_err,2):"not resolved"],["dark current, all pixels [e-/pix]",x=>x.resolved?f(x.dc,4)+" ± "+f(x.dc_err,2):"–"],
+ ["chi2/ndf clusters removed / all pixels",x=>f(x.chi2_m)+" / "+f(x.chi2)],["pixels removed with the clusters [%]",x=>f(x.masked_pct)],["dark-current rate [e-/pix/day]",x=>f(x.rate)],["noise [e-]",x=>f(x.noise)],["gain [ADU/e-]",x=>f(x.gain,5)],
  ["CTI x / y (first look, per transfer)",x=>f(x.cti_x)+" / "+f(x.cti_y)],["deferred charge x / y",x=>f(x.deferred_x)+" / "+f(x.deferred_y)],["bright pixels used for the CTI",x=>f(x.n_cti)],
  ["hot columns",x=>f(x.hot_columns)],["glow index",x=>f(x.glow)],["events per Mpix",x=>f(x.events)],["events vs the other CCDs",x=>f(x.event_ratio)],
  ["serial-register dark charge (overscan cols) [e-/pix]",x=>f(x.sr_dc)],["dark charge in the rows after the CCD [e-/pix]",x=>f(x.extra_rows_dc)],
  ["pedestal level [ADU]",x=>f(x.pedestal,6)],["baseline row-to-row rms [ADU]",x=>f(x.baseline_rms)],["saturated pixels",x=>f(x.saturated)],["clusters",x=>f(x.clusters,6)],["clustering chain",x=>esc(x.chain||"–")]];
 document.getElementById("nums").innerHTML=`<table><tr><th></th>${EX.map(e=>`<th><span class="dot" style="background:${col(e)}"></span>${e}</th>`).join("")}</tr>${R.map(([l,g])=>`<tr><td>${l}</td>${EX.map(e=>`<td>${IM.exts[e].skipped?`<span class=muted>${esc(IM.exts[e].skipped)}</span>`:g(IM.exts[e])}</td>`).join("")}</tr>`).join("")}</table>`;
 const HS=EX.filter(e=>IM.exts[e].hist).map(e=>({name:e,c:col(e),h:IM.exts[e].hist}));
-document.getElementById("hm").innerHTML=hists(HS,"masked","Clusters masked");document.getElementById("hu").innerHTML=hists(HS,"unmasked","Unmasked (every active pixel)");
+document.getElementById("hm").innerHTML=hists(HS,"masked","Clusters removed");document.getElementById("hu").innerHTML=hists(HS,"unmasked","All pixels");
+const SR={};EX.forEach(e=>{if(IM.exts[e].sr)SR[e]=IM.exts[e].sr;});
+if(Object.keys(SR).length)document.getElementById("srp").innerHTML=`<h2>Dark charge along the serial register</h2>`+srplot(SR,IM.params);
 viewerInit();""").replace("__DATA__", json.dumps(data, default=str)) + TRK_JS + (
         "trkInit(" + json.dumps([[im["stem"], im["label"]]]) + ",'data/');" if im["has_tracks"] else "") + (
         review_script(camp, m, "image", f"image {im['stem']}", "whole image", im["stem"]) if camp is not None else "")
@@ -1017,15 +1129,15 @@ def write_topics(out, m, ims, ds_of, rows, nav, camp):
                 + thumbs([x for x in (os.path.join(out, "dc_fits", f"{im['stem']}_{e}.png") for e in EXTS) if os.path.isfile(x)],
                          out, root, lambda x: x.rsplit("_", 1)[-1][:-4])
                 + "<div class='small'>PDFs: " + " · ".join(
-                    f"<a href='{root}plots/{esc(im['stem'])}_FitDarkCurrentProcess_DCfit{t}_{e}.pdf'>{e}{' masked' if t else ''}</a>"
+                    f"<a href='{root}plots/{esc(im['stem'])}_FitDarkCurrentProcess_DCfit{t}_{e}.pdf'>{e}{' (clusters removed)' if t else ''}</a>"
                     for e in EXTS if e in im["exts"] for t in ("", "_masked")) + "</div></details>"
                 for j, im in enumerate(ims) if any(x.get("resolved") for x in im["exts"].values()))
             series = [os.path.relpath(x, out) for x in g("dc_series", f"{m}_ACM*_dc.html") + g("dc_series", f"{m}@*_dc.html")]
-            body = ("<div class='btns'><span class='small muted'>units: <select id='u'><option value='bin'>per binned pixel (as fitted)</option>"
+            body = ("<div class='btns'><span class='small muted'>units: <select id='u'><option value='bin'>per recorded pixel</option>"
                     "<option value='pix'>per unbinned pixel (/ NPBIN × NSBIN)</option><option value='rate'>rate per unbinned pixel per day</option>"
                     "</select></span></div><div id='c1'></div><div class='tw' id='t1'></div>"
                     "<h2>Over time</h2><div class='row2' id='tr'></div>"
-                    f"<h2>The fits of every image (unmasked | masked)</h2>{fits or '<div class=muted>no image with resolved peaks</div>'}"
+                    f"<h2>The fits of every image (all pixels | clusters removed)</h2>{fits or '<div class=muted>no image with resolved peaks</div>'}"
                     + (f"<h2>Dark-current series (--dc-series)</h2><div class='btns'>" + "".join(
                         f"<a class='btn' href='{root}{esc(s)}'>series report: plots, settling, every frame →</a>" for s in series)
                        + "</div>" if series else "")
@@ -1081,7 +1193,7 @@ def write_topics(out, m, ims, ds_of, rows, nav, camp):
 
 
 TOPIC_INTRO = {
-    "dc": "Every image of the module: each extension's dark current with the clusters masked (filled) and unmasked (open). "
+    "dc": "Every image of the module: each extension's dark current with the clusters removed (filled) and with all pixels (open). "
           "#n: the image's number in time order (the table and the Images tab use the same numbers).",
     "clusters": "Gain, clusters and events of every image, the zoom-ins on clusters, g(n) and the Fe-55 composites.",
     "noise": "Read noise and baseline of every image, the crosstalk between the CCDs, correlated noise (also over the "
@@ -1110,15 +1222,15 @@ function draw(){const u=$$("u").value,ul={bin:"e-/binned pix",pix:"e-/unbinned p
  const R=IMS.filter(im=>EXS.some(e=>im.exts[e]));
  $$("t1").innerHTML=`<table><tr><th>image</th><th>phase</th><th>setting</th>${EXS.map(e=>`<th><span class="dot" style="background:${col(e)}"></span>${e}</th>`).join("")}<th>max / min</th></tr>`
   +R.map(im=>{const v=EXS.map(e=>im.exts[e]&&im.exts[e].resolved?conv(im,im.exts[e].dc_m,u):null),ok=v.filter(x=>x>0);
-   return `<tr><td>${iml(im)}</td><td>${phl(im.phase)}</td><td>${esc(im.set)}</td>${v.map((x,i)=>`<td>${x==null?(im.exts[EXS[i]]?"<span class=muted>n/r</span>":"–"):f(x,4)}</td>`).join("")}<td>${ok.length>1?f(Math.max(...ok)/Math.min(...ok)):"–"}</td></tr>`;}).join("")+`</table><div class="small muted">Dark current with the clusters masked [${ul}]; n/r: peaks not resolved (no dark current); max / min: the spread between the extensions.</div>`;}
+   return `<tr><td>${iml(im)}</td><td>${phl(im.phase)}</td><td>${esc(im.set)}</td>${v.map((x,i)=>`<td>${x==null?(im.exts[EXS[i]]?"<span class=muted>n/r</span>":"–"):f(x,4)}</td>`).join("")}<td>${ok.length>1?f(Math.max(...ok)/Math.min(...ok)):"–"}</td></tr>`;}).join("")+`</table><div class="small muted">Dark current with the clusters removed [${ul}]; n/r: peaks not resolved (no dark current); max / min: the spread between the extensions.</div>`;}
 $$("u").onchange=draw;draw();
-$$("tr").innerHTML=trends([["rate","Dark-current rate (masked)","e-/pix/day"],["dc_m","Dark current (masked, as fitted)","e-/binned pix"]]);
+$$("tr").innerHTML=trends([["rate","Dark-current rate, clusters removed","e-/pix/day"],["dc_m","Dark current, clusters removed","e-/binned pix"]]);
 """
 
 CL_JS = r"""
 $$("c1").innerHTML=byImage("gain","Gain by image and extension","ADU/e-");
 $$("tr").innerHTML=trends([["gain","Gain","ADU/e-"],["events","Events per Mpix","per Mpix"]]);
-metricTable("mt",[["clusters","clusters",6],["events","events per Mpix"],["event_ratio","events vs the other CCDs"],["gain","gain [ADU/e-]",5],["masked_pct","pixels masked for the dark current [%]"]]);
+metricTable("mt",[["clusters","clusters",6],["events","events per Mpix"],["event_ratio","events vs the other CCDs"],["gain","gain [ADU/e-]",5],["masked_pct","pixels removed with the clusters [%]"]]);
 """
 
 NOISE_JS = r"""
@@ -1141,7 +1253,7 @@ IMG_JS = r"""
 const P=[...new Set(IMS.map(i=>i.phase))],S=[...new Set(IMS.map(i=>i.set))];
 $$("fp").innerHTML+=P.map(p=>`<option value="${esc(p)}">${phl(p)}</option>`).join("");$$("fs").innerHTML+=S.map(s=>`<option>${esc(s)}</option>`).join("");
 function draw(){const p=$$("fp").value,s=$$("fs").value,q=$$("fq").value.toLowerCase();const L=IMS.filter(i=>(!p||i.phase===p)&&(!s||i.set===s)&&(!q||(i.label+" "+i.stem).toLowerCase().includes(q)));
- $$("il").innerHTML=`<table><tr><th>image</th><th>phase</th><th>setting</th>${EXS.map(e=>`<th><span class="dot" style="background:${col(e)}"></span>${e} DC masked [e-/pix]</th>`).join("")}<th>noise (mean) [e-]</th><th>file</th></tr>`
+ $$("il").innerHTML=`<table><tr><th>image</th><th>phase</th><th>setting</th>${EXS.map(e=>`<th><span class="dot" style="background:${col(e)}"></span>${e} DC, clusters removed [e-/pix]</th>`).join("")}<th>noise (mean) [e-]</th><th>file</th></tr>`
   +L.map(im=>{const nz=EXS.map(e=>im.exts[e]&&im.exts[e].noise).filter(x=>x!=null);return `<tr><td>${iml(im)}</td><td>${phl(im.phase)}</td><td>${esc(im.set)}</td>${EXS.map(e=>`<td>${!im.exts[e]?"–":im.exts[e].resolved?f(im.exts[e].dc_m,4):"<span class=muted>n/r</span>"}</td>`).join("")}<td>${nz.length?f(nz.reduce((a,b)=>a+b,0)/nz.length):"–"}</td><td class="small muted" style="text-align:left">${esc(im.stem)}</td></tr>`;}).join("")+`</table><div class="small muted">${L.length} of ${IMS.length} image(s) · n/r: peaks not resolved</div>`;}
 ["fp","fs"].forEach(i=>$$(i).onchange=draw);$$("fq").oninput=draw;draw();
 """

@@ -5,7 +5,7 @@ conda environment is found).
                                folders) or a data folder
   sift(folder, skip_variance)  every file CICERO can analyse in a data folder and its subfolders, and what is left
                                out and why: averaged images, skip-resolved images (only when no avg_ image of them is
-                               there), level-0 traces and PSD traces, level-1 images, var_ / std_ images (with
+                               there), level-0 traces and PSD traces (binary or .csv), level-1 images, var_ / std_ images (with
                                --skip-variance); not DAQ binaries of averaged images, .meta files on their own, plots,
                                logs, ROOT files, folders of results (CICERO_*, campaign folders) or DAQ settings
   matches(inputs, targets)     the campaign's inputs that --remove TARGET ... names (a file, a folder, a .txt list, a
@@ -19,6 +19,7 @@ import re
 
 IMAGE_EXT = (".fz", ".fits", ".fits.bz2", ".fits.gz")
 RAW_RE = re.compile(r"\.RJ45ADCDATA\d$")
+CSV_RE = re.compile(r"^(trace|psd)_ch\d_.*\.csv$")       # traces written as text by the older DAQ (basic tests)
 SKIP_DIRS = ("bcfiles", "__pycache__")
 KIND_LABEL = {"image": "image(s)", "trace": "trace(s)", "psd": "PSD trace(s)", "L1": "level-1 channel file(s)",
               "var": "var_ / std_ image(s)"}
@@ -27,6 +28,8 @@ KIND_LABEL = {"image": "image(s)", "trace": "trace(s)", "psd": "PSD trace(s)", "
 def kind_of(path):
     """'image', 'var', 'trace', 'psd', 'L1', or None (nothing CICERO analyses on its own)."""
     n = os.path.basename(path)
+    if CSV_RE.match(n):
+        return "psd" if n.startswith("psd_") else "trace"
     if RAW_RE.search(n):
         if n.startswith(("trace_", "psd_")) or "_L0_" in n:
             return "psd" if n.startswith("psd_") else "trace"
@@ -102,8 +105,8 @@ def expand(path, skip_variance=False):
         if kind_of(path) is None:
             raise ValueError(f"{path} is neither an image ({', '.join(IMAGE_EXT)}), a raw DAQ file (.RJ45ADCDATA<ch>), "
                              "a .txt list nor a folder")
-        return (_name(os.path.basename(path)) if not RAW_RE.search(path) else RAW_RE.sub("", os.path.basename(path)),
-                [path], [])
+        n = os.path.basename(path)
+        return (RAW_RE.sub("", n) if RAW_RE.search(n) else n[:-4] if CSV_RE.match(n) else _name(n)), [path], []
     files, left, report, folders = [], {}, [], []
     for p in entries:
         if os.path.isdir(p):
@@ -192,7 +195,7 @@ def derived(root, path, entry):
         for d in ("plots", "dc_fits", "hist", os.path.join("image", "data"), "compressed"):
             out += g(d, glob.escape(stem) + "_*") + g(d, glob.escape(stem) + ".*")
         out += g("tracks", f"widths_{glob.escape(stem)}_*") + g("correlated_noise", glob.escape(stem) + ".png")
-    if RAW_RE.search(base):
+    if RAW_RE.search(base) or CSV_RE.match(base):
         out.append(record_path(root, "packet", base))
         out += g("L0", glob.escape(base.replace(".RJ45ADCDATA", "_RJ45ADCDATA")) + "*")
     if os.path.abspath(path).startswith(root + os.sep):

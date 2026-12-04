@@ -43,17 +43,97 @@ if LEVELS not in sys.path:
     sys.path.insert(0, LEVELS)
 
 RAW_RE = re.compile(r"\.RJ45ADCDATA(\d)$")
+CSV_RE = re.compile(r"^(trace|psd)_ch(\d)_.*\.csv$")     # traces written as text by the older DAQ (basic tests)
 
 
 def kind(path):
     """'L0' (trace_ / psd_ files), 'L1' (level-1 images), 'raw' (another DAQ binary, e.g. an L2 image: use its
-    avg_*.fits) or None (not a DAQ binary)."""
+    avg_*.fits), 'csv' (a trace_ch<k>_ / psd_ch<k>_ .csv trace) or None (not a DAQ file)."""
     n = os.path.basename(path)
+    if CSV_RE.match(n):
+        return "csv"
     if not RAW_RE.search(n):
         return None
     if n.startswith(("trace_", "psd_")) or "_L0_" in n:
         return "L0"
     return "L1" if "_L1_" in n else "raw"
+
+
+def channel_of(path):
+    """Channel number of a trace file (.RJ45ADCDATA<k>, trace_ch<k>_...csv)."""
+    m = RAW_RE.search(path)
+    return int(m.group(1)) if m else int(CSV_RE.match(os.path.basename(path)).group(2))
+
+
+def load_trace(path):
+    """decode_trace's DecodedTrace of a DAQ binary, or of a .csv trace (columns clk, V2, H2, TG, OG, SW, DG, RU, RD,
+    val at 15 MHz, as the basic-test scripts read them). A .csv has no inline window sums: they are made from the
+    samples in the RD / RU windows, one record per window, so skips() and skip_cycles() work as for a binary."""
+    from decode_trace import DecodedTrace, _window_runs, decode_trace
+    if not CSV_RE.match(os.path.basename(path)):
+        return decode_trace(path)
+    import pandas as pd
+    d = pd.read_csv(path)
+    v = d["val"].to_numpy(np.int32)
+    rd = d["RD"].to_numpy(bool) if "RD" in d else np.zeros(len(v), bool)
+    ru = d["RU"].to_numpy(bool) if "RU" in d else np.zeros(len(v), bool)
+    for mask in (rd, ru):                                # a window cut by the start or end of the recording: not used
+        if mask.size and mask[0] and not mask.all():
+            mask[:np.argmin(mask)] = False
+        if mask.size and mask[-1] and not mask.all():
+            mask[len(mask) - np.argmin(mask[::-1]):] = False
+    wins = []
+    for sig, mask in ((False, rd), (True, ru)):
+        if mask.any():
+            a, b = _window_runs(mask)
+            wins += [(s, e, sig) for s, e in zip(a, b)]
+    wins.sort()
+    paired = []                                          # pedestal -> signal pairs (a window without its partner is not used)
+    for i, w in enumerate(wins):
+        if not w[2] and i + 1 < len(wins) and wins[i + 1][2]:
+            paired += [w, wins[i + 1]]
+    wins = paired
+    csum = np.r_[0, np.cumsum(v, dtype=np.int64)]
+    starts = np.array([w[0] for w in wins], int)
+    ends = np.array([w[1] for w in wins], int)
+    is_sig = np.array([w[2] for w in wins], bool)
+    pix = np.zeros(len(wins), np.int16)                  # pixel = position in the readout (as pixel_segments)
+    k = 0
+    for i in range(len(wins)):
+        pix[i] = k % 16
+        if not is_sig[i] and (i + 1 == len(wins) or not is_sig[i + 1]):
+            k += 1
+    flags = (rd.astype(np.uint16) | (ru.astype(np.uint16) << 1))
+    e = np.empty(0, np.uint32)
+
+    class CsvTrace(DecodedTrace):
+        def pixel_segments(self):
+            """as decode_trace; a sequencer without the extra pedestal per pixel (pedestal / signal pairs only): the
+            pixels are split where the gap to the next window is more than twice the usual skip cycle"""
+            seg = DecodedTrace.pixel_segments(self)
+            if len(seg) > 1 or not len(starts):
+                return seg
+            gap = np.diff(starts)
+            if not len(gap):
+                return seg
+            cyc = np.median(gap[:-1:2] + gap[1::2]) if len(gap) > 1 else gap[0]      # pedestal -> next pedestal
+            cut = [i + 1 for i in np.flatnonzero(gap > 2 * cyc) if not is_sig[i + 1]]
+            b = [0] + cut + [len(starts)]
+            return [(x, y) for x, y in zip(b[:-1], b[1:]) if y > x]
+
+        def quality_problems(self):
+            """as decode_trace, without the checks of the inline sums (a .csv has none: they are made here) and
+            without a pixel count that differs only for the first or last pixel (cut by the recording)"""
+            seg = self.pixel_segments()
+            n = np.array([y - x for x, y in seg])
+            inner_ok = len(n) < 3 or n[1:-1].min() == n[1:-1].max()
+            return [q for q in DecodedTrace.quality_problems(self) if not q.startswith(("inline sums", "pixels have different"))
+                    and "inline pedestal records" not in q] + ([] if inner_ok else [f"pixels have different numbers of windows ({n.min()} to {n.max()})"])
+
+    return CsvTrace(path=str(path), keywords=e, values=v, rd=rd, ru=ru, flags=flags, l1_pixel=pix,
+                        l1_is_signal=is_sig, l1_n=(ends - starts).astype(np.int64),
+                        l1_sum=(csum[ends] - csum[starts]) if len(wins) else np.empty(0, np.int64),
+                        other_index=np.empty(0, int), other=e)
 
 
 def base_of(path):

@@ -110,7 +110,7 @@ const SWR = (() => {
     return `<span class="swr-badge swr-${s[1]}" title="${rs.length} review(s); latest: ${esc(r.reviewer)}, ${s[2]}${st ? " — the data changed after this review" : ""}${r.unsaved ? " (on this page; not yet in the campaign folder)" : ""}">${s[0]}${rs.length > 1 ? " " + rs.length : ""}${st ? " *" : ""}</span>`;
   }
   function statusText(rs, stamp) { const r = latest(rs); if (!r) return ""; return `${(STATUS[r.status] || STATUS.note)[2]} (${r.reviewer}${stale(r, stamp) ? ", data changed since" : ""})`; }
-  function where(t) { return [t.tool && t.tool !== "campaign" ? t.tool : "", t.dataset ? "data set " + t.dataset : "", t.view && t.view !== t.dataset ? t.view : "", t.page ? "report " + t.page : "", t.tab ? "tab " + t.tab : "", t.ext || (t.module ? "whole module" : "")].filter(Boolean).join(" · "); }
+  function where(t) { return [t.tool && t.tool !== "campaign" ? t.tool : "", t.dataset ? "data set " + t.dataset : "", t.view && t.view !== t.dataset ? t.view : "", t.page ? "report " + t.page : "", t.tab ? "tab " + t.tab : "", t.section ? "section " + t.section : "", t.ext || (t.module ? "whole module" : "")].filter(Boolean).join(" · "); }
   function listHTML(rs, stamp) {
     if (!rs.length) return `<div class="swr-none">No review yet.</div>`;
     return rs.slice().reverse().map(r => { const s = STATUS[r.status] || STATUS.note;
@@ -140,7 +140,8 @@ const SWR = (() => {
       if (!c && s === "note") { el.querySelector(".swr-msg").textContent = "write a comment"; return; }
       setName(n);
       const ch = sel ? choices[+el.querySelector(".swr-on").value][1] : {};
-      add(Object.assign({}, target, ch), stamp, s, c, n, values);
+      const sec = typeof window.SWR_SECTION === "function" ? window.SWR_SECTION() : "";   // the part of the page in view
+      add(Object.assign({}, target, ch, sec ? { section: sec } : {}), stamp, s, c, n, values);
     };
   }
   // the campaign's review file, reviews.js: every review, one per line ("window.SW_REVIEWS = {...};")

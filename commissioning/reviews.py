@@ -121,7 +121,8 @@ def where(t):
                                        f"data set {t['dataset']}" if t.get("dataset") else None,
                                        t.get("view") if t.get("view") != t.get("dataset") else None,
                                        f"report {t['page']}" if t.get("page") else None,
-                                       f"tab {t['tab']}" if t.get("tab") else None) if x)
+                                       f"tab {t['tab']}" if t.get("tab") else None,
+                                       f"section {t['section']}" if t.get("section") else None) if x)
 
 
 def store_text(cid, reviews):

@@ -153,7 +153,8 @@ class Campaign:
         e = self.entry(path) or {}
         if e.get("phase"):
             return e["phase"]
-        return 1 if re.search(r"\.RJ45ADCDATA\d$", path) and os.path.basename(path).startswith(("trace_", "psd_")) else "other"
+        n = os.path.basename(path)
+        return 1 if n.startswith(("trace_", "psd_")) and (re.search(r"\.RJ45ADCDATA\d$", n) or n.endswith(".csv")) else "other"
 
     def phase_of_stem(self):
         """{stem: phase} of the image inputs given with --phase."""
@@ -357,9 +358,9 @@ IMAGE_FIELDS = {
     "gain": ("gain", "ADU/e-"), "gain_err": ("gain error", "ADU/e-"), "gain_vs_module_pct": ("gain vs module median", "%"),
     "gain_vs_nominal_pct": ("gain vs nominal", "%"), "gain_measured": ("gain measured on this CCD", ""),
     "read_noise_e": ("read noise", "e-"), "read_noise_gain": ("read noise converted with the gain", ""), "noise_adu": ("pedestal noise", "ADU"), "overscan_noise_adu": ("overscan noise", "ADU"),
-    "dc_e_per_pix": ("dark charge (fit, unmasked)", "e-/pix"),
-    "dc_masked_e_per_pix": ("dark charge (fit, clusters masked)", "e-/pix"),
-    "chi2ndf_masked": ("masked fit chi2/ndf", ""), "masked_pct": ("active pixels masked", "%"), "dc01_e_per_pix": ("dark charge (0e-/1e- counts)", "e-/pix"),
+    "dc_e_per_pix": ("dark charge (fit, all pixels)", "e-/pix"),
+    "dc_masked_e_per_pix": ("dark charge (fit, clusters removed)", "e-/pix"),
+    "chi2ndf_masked": ("fit chi2/ndf (clusters removed)", ""), "masked_pct": ("active pixels removed with the clusters", "%"), "dc01_e_per_pix": ("dark charge (0e-/1e- counts)", "e-/pix"),
     "dc_rate_e_per_pix_day": ("dark current", "e-/pix/day"), "dc_row_slope_e_per_pix_day": ("dark current from the rows (slope)", "e-/pix/day"),
     "dc_row_intercept_e_per_pix": ("readout charge (row-fit intercept)", "e-/pix"), "chi2ndf": ("dark-current fit chi2/ndf", ""),
     "glow_index": ("glow index", ""), "hot_columns": ("hot columns", ""), "hot_column_list": ("hot column numbers", ""),

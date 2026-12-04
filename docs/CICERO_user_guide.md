@@ -20,6 +20,7 @@ has the numbers as text. For the commissioning, run every list with `--phase N -
 | `avg_*.fits`, `.fits.bz2`, `.fz` | averaged images from the DAQ | the image pipeline (pedestal, fits, clusters) |
 | `trace_*.RJ45ADCDATA<ch>` (+ `.meta`) | L0 trace: raw video samples of one channel | decoded, checked, plotted (`L0/`) |
 | `psd_*.RJ45ADCDATA<ch>` (+ `.meta`) | L0 noise trace (no skip windows) | samples and spectra (`L0/`, packet PSD tab) |
+| `trace_ch<k>_<ACM>_..._<n>.csv`, `psd_ch<k>_...csv` | the same traces as text (basic-test DAQ: `clk,...,RU,RD,val`) | trace view and noise spectrum (Phase 1) |
 | `*_RxCxS_BxB_L1_*.RJ45ADCDATA0..3` + `.meta` | L1 image: every skip of every pixel (binned or not) | FITS images with N skips -> pipeline (`L1/`) |
 
 In a list, files may come in any order; the four channel files of an L1 image are grouped by name. A trace's channel
@@ -181,18 +182,22 @@ run_CICERO day1_retest.txt --phase 1 --dataset retest --campaign ~/comm/LSM2026 
   - Phase 2 adds `--dc-series --scan time`;
   - Phase 3 adds `--scan auto --tracks`.
   Options you type win.
+- **Phase summaries:** `modules/<m>_phase<N>_summary.html`, the steps of the commissioning plan with their data,
+  results and a Normal? YES / NO check with comments; Phase 1 adds the basic-test numbers. Text in
+  `summaries/phase<N>/` after every run (with every comment); `--export-summary` adds the PDF.
 - **Without `--campaign`, a run stands alone:** a fresh folder with only its inputs.
 - **Several data sets per module** (`--dataset NAME`: a second packet, a second cooldown, ...): each data set gets its
   own reports; the newest gives the CCD's verdict.
 
 **The pages.** Start at `DIR/index.html`, a box per module and extension. Every page has a bar with: home; the module
 menu and ◀ ▶ (also the keyboard arrows), which go to the same page of another module; and at the top right, **all
-CCDs**, **needs attention** and `summary.txt`. Sections that unfold (▸) start closed; click to open.
+CCDs**, **needs attention**, **phase summaries** and `summary.txt`. Sections that unfold (▸) start closed; click to open.
+The comment panel stays on the right while the page scrolls (fold it with **fold**).
 
 | page | what it shows |
 |---|---|
 | module **Summary** (`modules/<m>.html`) | each extension's best dark-current rate, noise, gain, CTI, serial-register charge (and the PSD σ of its traces), the reasons of its verdict; the phases with data; trends; reviews; the full reports |
-| **Phase N** (`modules/<m>_phase<N>.html`) | the phase's datasets (images of one setting taken in one go, labelled by time and parameters): dark current by extension (masked filled, unmasked open), pixel-charge histograms overlaid, a table, the fits; datasets compared in three units; **Traces and noise spectra** of the phase; composites and defect maps (the 2×2 plots with all extensions); the phase's plots, additional analyses and reports |
+| **Phase N** (`modules/<m>_phase<N>.html`) | the phase's datasets (images of one setting taken in one go, labelled by time and parameters): dark current by extension (clusters removed filled, all pixels open), the basic-test numbers (Phase 1), the dark charge along the serial register, pixel-charge histograms overlaid, a table, the fits; datasets compared in three units; **Traces and noise spectra** of the phase; composites and defect maps (the 2×2 plots with all extensions); the phase's plots, additional analyses and reports |
 | **Dark current** (`_dc`) | every image's extensions side by side, units per binned pixel / per unbinned pixel / rate, the spread between extensions, trends, every fit, the series report |
 | **Clusters & gain** (`_clusters`) | gain and events per image, the cluster zoom-ins, g(n), the Fe-55 composites, widths vs energy, histograms |
 | **Noise** (`_noise`) | read noise and baseline per image, **Traces and noise spectra**, the crosstalk matrix, correlated noise, skip variance, illumination |

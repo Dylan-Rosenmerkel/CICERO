@@ -710,7 +710,7 @@ const HELP = `<h2 style="margin-top:0">How to use this report</h2>
   document.title = D.title; document.getElementById("title").textContent = D.title;
   document.getElementById("ident").textContent = D.ident;
   if (D.back) {                                   // link back to the module's page
-    const a = document.createElement("a"); a.href = D.back; a.textContent = "← module page";
+    const a = document.createElement("a"); a.href = D.back; a.textContent = D.back_label || "← module page";
     a.style.cssText = "display:inline-block;margin:2px 0 4px;color:#2f6fde;text-decoration:none;font-size:13px";
     document.getElementById("title").before(a);
   }

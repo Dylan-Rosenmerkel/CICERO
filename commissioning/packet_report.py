@@ -125,6 +125,8 @@ def module_for(mods, acm, ext, ccd_name):
 
 def meta_or_header(path):
     """Settings of a file: the .meta of a DAQ binary, the primary header of a FITS image (upper-case keys)."""
+    if RD.kind(path) == "csv":
+        return {}
     if RD.kind(path):
         return {k.upper(): v for k, v in RD.read_meta(RD.base_of(path)).items()}
     from astropy.io import fits
@@ -137,9 +139,8 @@ def meta_or_header(path):
 # =============================================================================
 def trace_data(path, meta):
     """Trace tab data of one L0 trace (decode_trace / plot_trace numbers and arrays)."""
-    from decode_trace import decode_trace
     from plot_trace import averaged_psd
-    t = decode_trace(path)
+    t = RD.load_trace(path)
     if len(t.values) == 0:
         return None
     cycles, period, cpix = t.skip_cycles()
@@ -149,7 +150,8 @@ def trace_data(path, meta):
     numbers = [["file", os.path.basename(path)], ["samples", f"{len(t.values)} ({len(t.values) / FS * 1e3:.1f} ms at 15 MHz)"],
                ["skip cycles", f"{len(cycles)} of {period} samples ({period / FS * 1e6:.1f} us)"],
                ["pixels x skips", f"{npix} x {len(sk['cds']) // max(npix, 1)}"],
-               ["inline vs raw window sums", "agree" if t.check_l1() == 0 else f"differ by {t.check_l1()}", t.check_l1() != 0],
+               (["window sums", "from the samples (.csv trace: no inline sums)"] if RD.kind(path) == "csv" else
+                ["inline vs raw window sums", "agree" if t.check_l1() == 0 else f"differ by {t.check_l1()}", t.check_l1() != 0]),
                ["quality", "OK" if not probs else "; ".join(probs), bool(probs)],
                ["CDS rms per skip", f"{np.std(sk['cds']):.1f} ADU (uncalibrated, includes transients)"]]
     out = dict(file=os.path.basename(path), numbers=numbers, dt_us=1e6 / FS, values=enc(t.values, "i4d"),
@@ -175,9 +177,9 @@ def psd_data(path, meta):
     sigma_CDS: rms of (mean of one window - mean of the next) for consecutive windows of the CDS integration length
     (delayInt from the .meta -> samples, as decode_trace.window_samples; 150 samples if missing), i.e. the noise a
     CDS of that window length would see from this signal (no dead time between the windows)."""
-    from decode_trace import decode_trace, window_samples
+    from decode_trace import window_samples
     from scipy import signal
-    t = decode_trace(path)
+    t = RD.load_trace(path)
     if len(t.values) == 0:
         return None
     v = t.values.astype(float)
@@ -196,7 +198,7 @@ def psd_data(path, meta):
     m = n // nw
     means = x[:m * nw].reshape(m, nw).mean(axis=1)
     cds = means[1::2][:len(means[0::2])] - means[0::2][:len(means[1::2])]
-    out = dict(label=os.path.basename(path).split(".RJ45")[0], dt_us=1e6 / FS, values=enc(t.values, "i4d"),
+    out = dict(label=re.sub(r"\.csv$", "", os.path.basename(path).split(".RJ45")[0]), dt_us=1e6 / FS, values=enc(t.values, "i4d"),
                pf=enc(fp, "f8"), pa=enc(ap), wf=enc(fw, "f8"), wa=enc(aw), sigma_adu=float(np.std(x)),
                sigma_cds=float(np.std(cds)), n=n, nw=nw)
     log = [f"psd {path}: {n} samples ({n / FS * 1e3:.1f} ms), Welch segments of {min(n, 1 << 15)} samples",
@@ -324,7 +326,7 @@ def classify(paths):
     for p in paths:
         n = os.path.basename(p)
         k = RD.kind(p)
-        if k == "L0":
+        if k in ("L0", "csv"):
             out["psd" if n.startswith("psd_") else "trace"].append(p)
         elif k == "L1":
             out["l1"].append(p)
@@ -339,7 +341,7 @@ def file_items(path, kind):
     """The packet items of one level-0 trace or PSD trace: [dict(kind, acm, ext, ccd, file, res, log)] (one channel;
     [] when the channel was not recorded; an item with 'error' when it failed)."""
     meta = meta_or_header(path)
-    ch = int(RD.RAW_RE.search(path).group(1))
+    ch = RD.channel_of(path)
     acm = meta.get("ACMID") or acm_of(path)
     try:
         res = (trace_data if kind == "trace" else psd_data)(path, meta)
@@ -617,9 +619,16 @@ def write_page(path, rid, title, ident, tabs, ccds=None, back=None, tool="packet
     for c in ccds or []:
         c["flagged"] = [tb["label"] for tb in tabs if c["key"] in tb.get("flagged_ccds", [])]
     review = CA.review_context(path, tool, module=module, dataset=dataset or None, stamp=stamp)
+    back_label = None
     if back is None:                        # the module's page of the site (else the home page)
         back = review["root"] + (f"modules/{re.sub(r'[^A-Za-z0-9_.@-]+', '_', module)}.html" if module else "index.html")
-    page = dict(report_id=rid, title=title, ident=ident, tabs=tabs, ccds=ccds, back=back, review=review)
+        ph = re.fullmatch(r"phase(\d)", os.path.basename(os.path.dirname(os.path.abspath(path))))
+        if module and tool == "packet":     # traces and noise spectra: back to the phase page they belong to
+            n = int(ph.group(1)) if ph else 1
+            back = review["root"] + f"modules/{re.sub(r'[^A-Za-z0-9_.@-]+', '_', module)}_phase{n}.html"
+            back_label = f"← Phase {n} page"
+    page = dict(report_id=rid, title=title, ident=ident, tabs=tabs, ccds=ccds, back=back, review=review,
+                back_label=back_label)
     body = json.dumps(page, separators=(",", ":")).replace("</", "<\\/")
     body = re.sub(r"(?<=[:,\[])(-?Infinity|NaN)(?=[,\]}])", "null", body)     # JSON has no NaN
     with open(os.path.join(HERE, "packet_report_template.html")) as fh:

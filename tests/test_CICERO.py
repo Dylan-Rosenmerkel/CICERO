@@ -293,6 +293,73 @@ class Inputs(unittest.TestCase):
             self.assertEqual(AN.results(c.root, c.data), [])
 
 
+class PhaseSummaries(unittest.TestCase):
+    """.csv traces (raw_data.load_trace), the plan steps and the basic-test numbers (phase_summary), the text export"""
+
+    @classmethod
+    def setUpClass(cls):
+        for q in ("commissioning", os.path.join("commissioning", "raw_levels")):
+            p = os.path.join(SW, q)
+            if p not in sys.path:
+                sys.path.insert(0, p)
+
+    def test_csv_trace(self):
+        import inputs as IN
+        import raw_data as RD
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "trace_ch2_124_20250621_041215_7.csv")
+            rows = ["clk,V2,H2,TG,OG,SW,DG,RU,RD,val"] + ["1,0,0,1,1,0,1,0,0,0"] * 30   # (a window cut by the start: not used)
+            for pix in range(3):                         # 3 pixels x 4 skips: pedestal 10 samples, signal 10, gap
+                for sk in range(4):
+                    rows += [f"1,0,0,1,1,0,1,0,1,{100 + pix}"] * 10 + [f"1,0,0,1,1,0,1,1,0,{90 + pix}"] * 10 + ["1,0,0,1,1,0,1,0,0,0"] * 5
+                rows += ["1,0,0,1,1,0,1,0,0,0"] * 200
+            open(f, "w").write("\n".join(rows) + "\n")
+            self.assertEqual(IN.kind_of(f), "trace")
+            self.assertEqual(RD.kind(f), "csv")
+            self.assertEqual(RD.channel_of(f), 2)
+            t = RD.load_trace(f)
+            sk = t.skips()
+            self.assertEqual(len(sk["cds"]), 12)
+            self.assertEqual(len(set(sk["pixel"].tolist())), 3)
+            self.assertTrue(all(abs(c - 10) < 1e-9 for c in sk["cds"]))
+            self.assertEqual(t.quality_problems(), [])
+
+    def test_steps_basic_numbers_and_text(self):
+        import datetime
+        import phase_summary as PS
+        t = datetime.datetime(2025, 6, 21, 4, 0)
+        ex = lambda **k: {e: dict(dict(gain=1.3, noise=3.5, resolved=False, clusters=5), **k) for e in ("EXT1", "EXT2")}
+        ims = [dict(stem="a1", t=t, params=dict(npbin=1, nsbin=1, ndcm=1, nrow=100), exts=ex()),
+               dict(stem="a500", t=t, params=dict(npbin=10, nsbin=10, ndcm=500, nrow=10),
+                    exts=ex(gain=1.25, noise=0.15, resolved=True, dc_m=0.1))]
+        b = PS.basic_numbers(ims)
+        r = b["rows"][0]
+        self.assertAlmostEqual(r["single_adu"], 3.5 * 1.3)
+        self.assertAlmostEqual(r["single_e"], 3.5 * 1.3 / 1.25)           # recalibrated with the 500-skip gain
+        self.assertEqual((b["nskips"], r["gain"], r["res_e"]), (500, 1.25, 0.15))
+        steps = {k: fs for k, _, _, fs, _ in PS.step_data(1, ims, [])}
+        self.assertEqual(steps["img1"], ["a1"])
+        self.assertEqual(steps["img500"], ["a500"])
+        self.assertEqual(steps["l1"], [])
+        sr = {k: fs for k, _, _, fs, _ in PS.step_data(2, [dict(stem="s", t=t, params=dict(npbin=100, nsbin=5, ndcm=500),
+                                                                  exts=ex())], [])}
+        self.assertEqual(sr["sr100x5"], ["s"])
+        text = PS.module_text("DM22", 1, ims, [], PS.step_data(1, ims, []), b, 124)
+        rv = [dict(id="1", created="2026-12-04T10:00", status="approved", reviewer="A", comment="fine",
+                   target=dict(tool="phase1", module="DM22", page="summary", tab="img1")),
+              dict(id="2", created="2026-12-04T11:00", status="note", reviewer="B", comment="see image",
+                   target=dict(tool="image", module="DM22", page="a500")),
+              dict(id="3", created="2026-12-04T11:00", status="rejected", reviewer="C", comment="other module",
+                   target=dict(tool="phase1", module="DM23", page="summary", tab="img1"))]
+        out = PS.fill_text(text, rv, "DM22", 1, ["a1", "a500"])
+        sec = out.split("Nskip = 1, binning 1×1")[1].split("\n****")[0]
+        self.assertIn("Normal?  YES", sec)
+        self.assertIn("A (approved", sec)
+        self.assertNotIn("other module", out)
+        self.assertIn("see image", out.split("All comments")[1])
+        self.assertIn("Single skip resolution: 4.55 ADU", out)
+
+
 class Reviews(unittest.TestCase):
     """commissioning/reviews.py: merge, import, the files the pages read; run_CICERO --campaign DIR (no INPUT)."""
 

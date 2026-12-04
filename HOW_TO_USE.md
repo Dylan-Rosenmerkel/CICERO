@@ -34,7 +34,7 @@ which phase it goes to, without processing anything.
 |---|---|
 | averaged images | `.fits`, `.fz`, `.fits.gz`, `.fits.bz2`; any size, binning or number of skips |
 | skip-resolved raw FITS images | averaged over the skips first (`--skip-start K`) |
-| level-0 traces, PSD traces | `trace_*.RJ45ADCDATA<ch>`, `psd_*.RJ45ADCDATA<ch>` (+ `.meta`) |
+| level-0 traces, PSD traces | `trace_*.RJ45ADCDATA<ch>`, `psd_*.RJ45ADCDATA<ch>` (+ `.meta`); or as text: `trace_ch<k>_<ACM>_..._<n>.csv`, `psd_ch<k>_<ACM>_..._<n>.csv` (basic-test DAQ) |
 | level-1 images | `*_L1_*.RJ45ADCDATA0..3` + `.meta` |
 
 Results go to `CICERO_<name>/` (name of the image or the list) in the current folder, or in `-o PARENT`. Open
@@ -275,19 +275,42 @@ page too.
 ### Dark-current fits (always)
 
 Every image and CCD gets two fits of its pixel-charge histogram (Gaussian electron peaks with Poisson weights):
-**unmasked** (every active pixel) and **masked** (the pixels of every cluster of >= 3 e- and a 1-pixel halo left out,
+**all pixels** (every active pixel) and **clusters removed** (the pixels of every cluster of >= 3 e- and a 1-pixel halo left out,
 gain held; without cluster files, the pixels above 3 e-). The difference is the charge of the events and their faint
 tails. Both are in `summary.txt`, `fit_quality.csv` (`dc`, `dc_masked`, `chi2ndf_masked`, `masked_pct`), the
 pages, and as PDFs (`*_FitDarkCurrentProcess_DCfit_EXTn.pdf`, `*_DCfit_masked_EXTn.pdf`).
 
 Each module's **Dark current** tab (`modules/<module>_dc.html`) puts every image's extensions next to each other
-(masked filled, unmasked open), in three units: per binned pixel (as fitted), per unbinned pixel (/ NPBIN x NSBIN) or
+(clusters removed filled, all pixels open), in three units: per recorded pixel, per unbinned pixel (/ NPBIN x NSBIN) or
 the rate per unbinned pixel per day (also / (exposure + readout / 2)); a table with the spread between the extensions,
 the trends, and every fit. The phase pages do the same per dataset: each extension's dark current, the pixel-charge
-histograms of all extensions overlaid (masked or unmasked), a table, and the trends within the dataset; with several
+histograms of all extensions overlaid (clusters removed or all pixels), a table, and the trends within the dataset; with several
 datasets, a chart compares them in the same three units (plain divisions, so charge that does not grow with binning
 or time, e.g. serial register or readout, stays in the number). CCDs whose electron peaks are not resolved (e.g.
 1-skip images) have no measured dark current: "n/r" in the charts and tables.
+
+The fit plots (`dc_fits/`, on the image and phase pages) are drawn as Fig. 22 of the serial-register note: the pixels,
+the Poisson ⊗ Gaussian fit and its one-electron term, with λ, σ and the number of pixels. **Dark charge along the
+serial register** (image page; per dataset on the phase pages): the clusters-removed pixels in bands of columns, λ of
+each band from the Poisson ⊗ Gaussian with the zero-peak position, noise and gain of the whole-CCD fit held, and a
+straight line through the bands: λ₀ at the output and the slope (charge made in the register while the pixels ahead
+are read grows with the distance from the output; R = slope / t_pix, t_pix = readout time / recorded pixels). Only
+for CCDs with resolved peaks (noise < 0.35 e-).
+
+### Phase summaries (`--export-summary`)
+
+For every module and phase, `modules/<m>_phase<N>_summary.html` lists the steps of the commissioning plan: the data
+found for each step (matched by size, binning, number of skips and exposure; e.g. Phase 2 "SR measurement 100×5"
+takes the images binned 100×5 with >= 100 skips), the results, and a check: open **Normal? YES / NO**, choose
+✔ approved (YES), ▲ concern or ✖ rejected (NO) and comment. On Phase 1 the table of the basic-test script
+(`commissioning_basictest.py`): the single-skip resolution in ADU of the 1-skip image, in e- with the gain of the image
+with resolved peaks closest to 500 skips, and that image's calibration and resolution. `campaign/phase<N>_summary.html`
+shows which steps have data and which are checked for every module.
+
+Every run writes `summaries/phase<N>/Summary_<ACM>_<module>_phase<N>.txt` in the layout of the basic-test summary,
+with the checks and every comment of the phase (also those on the phase, image and trace pages). **Export summary**
+on the page downloads the text with the comments added since; `run_CICERO --campaign DIR --export-summary [--phase N]`
+writes it again and adds a PDF (the text, the fits, the defect maps, the traces and spectra).
 
 ### Commissioning studies
 
@@ -344,6 +367,7 @@ The 0 e- peak measures need resolved peaks at low occupancy; for other CCDs they
 | `--dry-run` | off | show what INPUT holds (a folder with its subfolders), what is new to the campaign and its phase; process nothing |
 | `--remove TARGET ...` | | take inputs out of the campaign: a file, a folder (also one no longer on disk), a `.txt` list, or a pattern on the name or path (`'*Image_5*'`); lists them, and with `--yes` deletes their results (records, cluster files, plots, pages, L0 / L1 products) and makes the pages again; the defect-map groups they were in are made again from their other images. The data files are never touched. Fe-55 composites and g(n) curves made with them stay until those are run again |
 | `--yes` | off | with `--remove`: do it |
+| `--export-summary` | off | the phase summaries as text and PDF (`summaries/phase<N>/`), with the comments as they are now; only `--phase N`, else every phase; also without INPUT |
 | `--restore` | off | take inputs removed earlier again (they are left out otherwise, also when their folder is given) |
 | `--analysis FILE.py` | | an extra analysis (below); repeat for several; also without INPUT |
 | `--drop-analysis NAME` | | take an extra analysis and its results out of the campaign |
@@ -392,7 +416,8 @@ compare with earlier behaviour.
 | `root_gaincorr*/`, `gain_vs_charge/` | with `--gain-correction` |
 | `hist/` | with `--hist` |
 | `tracks/`, `illumination/`, `correlated_noise/`, `array_noise/`, `skip_variance/`, `scan/` | with the study of the same name: plots, CSV, `study.json` (shown on the pages) |
-| `dc_fits/` | always: every image and CCD's dark-current fit unmasked and masked (shown on the pages) |
+| `dc_fits/` | always: every image and CCD's dark-current fit with all pixels and with the clusters removed (shown on the pages) |
+| `summaries/` | always: `phase<N>/Summary_<ACM>_<module>_phase<N>.txt` (+ `.pdf` with `--export-summary`) |
 | `composite*/` | with `--composite` (`Fe_55_Analysis_Plots/<module>/...`, `energy_summary.csv`) |
 | `fit_quality.csv` | gain, noise, dark current per CCD, errors scaled by sqrt(chi2/ndf) |
 | `native_summary.json` | everything per image and CCD |
