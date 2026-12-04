@@ -317,6 +317,23 @@ def step_plots(out, m, p, key, files, prows):
     return (f"<div class='btns'>{html_}</div>" if html_ else ""), list(dict.fromkeys(pngs))
 
 
+def nav_bar(m, p, steps, prows, has_bt, root):
+    """the checklist's bar, kept at the top while scrolling: back to the phase page and its sections, the interactive
+    traces, and a jump to any step of the plan"""
+    pg = f"{SP.safe(m)}_phase{p}.html"
+    ph = SP.PHASES[p].split(" · ")[0]
+    back = (f"<a class='jb' href='{pg}'>← {SP.esc(ph)} page</a>"
+            + "".join(f"<a href='{pg}#{i}'>{l}</a>" for i, l in (("dss-h", "Datasets"), ("sec-tr", "Traces & PSD"),
+                                                                    ("sec-comp", "Composites & defect maps"), ("sec-fe", "Fe-55"),
+                                                                    ("sec-plots", "Plots"), ("sec-rep", "Reports")))
+            + "".join(f"<a class='jb' href='{SP.esc(u)}'>📈 {SP.esc(l)}</a>" for l, u in SP.trace_links(prows, p, root)))
+    opts = "".join(f"<option value='#st_{k}'>{i + 1}. {SP.esc(label[:70])}</option>" for i, (k, label, _, _, _) in enumerate(steps))
+    here = ("<span class='sep'>|</span><select onchange='if(this.value)location.hash=this.value' title='go to a step'>"
+            "<option value=''>go to step…</option>" + opts + "</select>"
+            + ("<a href='#bt'>Results</a>" if has_bt else "") + "<a href='#allc-h'>All comments</a>")
+    return f"<div class='jump'>{back}{here}</div>"
+
+
 def write_module(out, m, p, ims, prows, nav, camp, reviews):
     """modules/<m>_phase<p>_summary.html and summaries/phase<p>/Summary_<ACM>_<m>_phase<p>.txt"""
     root = "../"
@@ -350,7 +367,7 @@ def write_module(out, m, p, ims, prows, nav, camp, reviews):
                      + f"<div class='small muted'>look at: {SP.esc(look)}</div>" + plot_html(key, files)
                      + (f"<details><summary>files ({len(files)})</summary><div class='small'>{fl}</div></details>" if files else "")
                      + f"<details class='ckd'><summary>Normal? YES / NO, comments</summary><div class='ck' data-key='{key}'></div></details></div>")
-    btab = (f"<h2>CCD analysis results (as commissioning_basictest.py)</h2>{basic_table(basic, SP.esc, _f, SP.COLS)}"
+    btab = (f"<h2 id='bt'>CCD analysis results (as commissioning_basictest.py)</h2>{basic_table(basic, SP.esc, _f, SP.COLS)}"
             "<div class='small muted'>The single-skip noise in ADU is converted to e- with the gain of the image with "
             "resolved peaks (as the basic-test script).</div>") if basic else ""
     n_data = sum(1 for s in steps if s[3])
@@ -364,10 +381,12 @@ def write_module(out, m, p, ims, prows, nav, camp, reviews):
             f"Open “Normal? YES / NO” to check a step: ✔ approved = YES, ▲ concern or ✖ rejected = NO; comment what you saw. "
             f"Every comment of the phase (also those written on the phase, image and trace pages) is listed at the end and in "
             f"the exported summary. The PDF with the plots: <code>run_CICERO --campaign DIR --export-summary</code>.</div>"
-            f"<h2>Steps of the plan</h2>{''.join(cards)}{btab}"
-            f"<h2>All comments of this phase</h2><div class='card' id='allc'></div>"
+            + nav_bar(m, p, steps, prows, bool(btab), root) +
+            f"<h2 id='steps'>Steps of the plan</h2>{''.join(cards)}{btab}"
+            f"<h2 id='allc-h'>All comments of this phase</h2><div class='card' id='allc'></div>"
             + SP.review_block(f"Comments: {ph} summary"))
-    css = (".sth{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.sth b{flex:1;min-width:240px}.ckst{font-size:12px;font-weight:700}"
+    css = (".jump .sep{color:var(--muted)}.jump select{font:inherit;font-size:13px;max-width:280px}"
+           ".sth{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.sth b{flex:1;min-width:240px}.ckst{font-size:12px;font-weight:700}"
            ".ck-yes{color:var(--pass)}.ck-no{color:var(--fail)}.ck-none{color:var(--muted)}"
            "@media print{.top,.tabs,.btns,.swr-form{display:none}details{display:block}details>*{display:block}main{margin:0!important}}")
     data = dict(m=m, p=p, stems=stems, text=text, file=tname + ".txt", keys=[s[0] for s in steps])
