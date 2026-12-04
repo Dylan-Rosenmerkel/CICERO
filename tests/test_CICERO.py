@@ -344,7 +344,10 @@ class PhaseSummaries(unittest.TestCase):
         sr = {k: fs for k, _, _, fs, _ in PS.step_data(2, [dict(stem="s", t=t, params=dict(npbin=100, nsbin=5, ndcm=500),
                                                                   exts=ex())], [])}
         self.assertEqual(sr["sr100x5"], ["s"])
-        text = PS.module_text("DM22", 1, ims, [], PS.step_data(1, ims, []), b, 124)
+        text = PS.module_text("DM22", 1, ims, [], PS.step_data(1, ims, []), [dict(b, acm=124, label="ACM 124")], 124)
+        two = PS.basic_sets([dict(im, acm=124) for im in ims] + [dict(ims[0], acm=109, stem="b1")])
+        self.assertEqual([x["acm"] for x in two], [109, 124])           # boards are not mixed
+        self.assertIsNone(two[0]["multi"])
         rv = [dict(id="1", created="2026-12-04T10:00", status="approved", reviewer="A", comment="fine",
                    target=dict(tool="phase1", module="DM22", page="summary", tab="img1")),
               dict(id="2", created="2026-12-04T11:00", status="note", reviewer="B", comment="see image",

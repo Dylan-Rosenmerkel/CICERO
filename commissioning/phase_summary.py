@@ -108,6 +108,35 @@ def basic_numbers(ims):
     return dict(single=s["stem"] if s else None, multi=m["stem"] if m else None, nskips=_nsk(m) if m else None, rows=rows)
 
 
+def basic_sets(ims):
+    """basic_numbers per ACM (a module read through several boards, or at several sessions, is not mixed):
+    [dict(basic_numbers, acm, label)]"""
+    out = []
+    for acm in sorted({im.get("acm") for im in ims}, key=str):
+        sel = [im for im in ims if im.get("acm") == acm]
+        b = basic_numbers(sel)
+        if b:
+            ts = [im["t"] for im in sel if im.get("t")]
+            day = sorted({t.strftime("%d %b %Y") for t in ts}, key=lambda d: datetime.datetime.strptime(d, "%d %b %Y"))
+            out.append(dict(b, acm=acm, label=f"ACM {acm}" + (f" · {' – '.join([day[0], day[-1]] if len(day) > 1 else day)}" if day else "")))
+    return out
+
+
+def basic_table(sets, esc, fmt, cols):
+    """the HTML tables of basic_sets (one per ACM)"""
+    h = ""
+    for b in sets:
+        h += (f"<h3>{esc(b['label'])}</h3><div class='tw'><table><tr><th>extension</th><th>single-skip resolution [ADU]</th>"
+              f"<th>single-skip resolution [e-]</th><th>{b['nskips'] or '–'} skips: calibration [ADU/e-]</th>"
+              f"<th>{b['nskips'] or '–'} skips: resolution [e-]</th></tr>"
+              + "".join(f"<tr><td><span class='dot' style='background:{cols[r['ext']]}'></span>{r['ext']}</td><td>{fmt(r['single_adu'])}</td>"
+                        f"<td>{fmt(r['single_e'])}{'' if r['single_e_gain'] == 'many-skip' else ' <span class=muted>(prior gain)</span>'}</td>"
+                        f"<td>{fmt(r['gain'], 4)}</td><td>{fmt(r['res_e'])}</td></tr>" for r in b["rows"])
+              + f"</table></div><div class='small muted'>single skip: {esc(b['single'] or '–')}; calibration: "
+                f"{esc(b['multi'] or '–')}</div>")
+    return h
+
+
 def _f(v, n=3):
     return SP.f(v, n)
 
@@ -215,8 +244,8 @@ def module_text(m, p, ims, prows, steps, basic, acm):
         lines += [f"**************************** {label} ****************************",
                   f"Data: {len(files)} file(s)" if files else "Data: none found yet", *(f"  {r}" for r in res),
                   f"@@CHECK:{key}@@", " "]
-    if basic:
-        lines += ["****************** CCD analysis results (as commissioning_basictest.py) ****************", " "]
+    for basic in basic or []:
+        lines += [f"****************** CCD analysis results (as commissioning_basictest.py), {basic['label']} ****************", " "]
         for r in basic["rows"]:
             lines.append(f"{r['ext']} : Single skip resolution: {_f(r['single_adu'])} ADU ;  {_f(r['single_e'])} e-"
                          + ("" if r["single_e_gain"] == "many-skip" else " (prior gain)"))
@@ -260,11 +289,41 @@ def fill_text(text, reviews, m, p, stems):
     return text.replace("@@COMMENTS@@", "\n".join(_rv_line(r) for r in rs) or "  (none yet)")
 
 
+STEP_PLOTS = {"tracks": ("Cluster widths",), "noise": ("Correlated noise", "Array noise"), "skipvar": ("Skip variance",),
+              "led": ("Illumination",), "drift": ("Scan",), "scans": ("Scan",), "hot": (), "anomalies": ()}
+STEP_TABS = {"anomalies": ("defects", "Defects tab"), "hot": ("defects", "Defects tab"), "tracks": ("clusters", "Clusters & gain tab"),
+             "noise": ("noise", "Noise tab"), "skipvar": ("noise", "Noise tab"), "drift": ("dc", "Dark current tab"),
+             "exposure": ("dc", "Dark current tab"), "cont1": ("dc", "Dark current tab")}
+
+
+def step_plots(out, m, p, key, files, prows):
+    """(links html, [png paths]) of one step: where to look and its plots"""
+    root = "../"
+    links, pngs = [], []
+    if key in ("psd", "trace"):
+        if prows:
+            links.append((f"{SP.traces_page(m, p)}", "📈 trace and PSD plots"))
+        pngs = [os.path.join(out, png) for r in sorted(prows, key=lambda r: r["ext"]) for k, png, _ in r.get("plots") or [] if k == key]
+    stems = [x for x in files if os.path.isfile(os.path.join(out, "image", x + ".html"))]
+    if stems and key not in ("noise",):
+        pngs += [x for s_ in stems[-4:] for x in (os.path.join(out, "dc_fits", f"{s_}_{e}.png") for e in SP.EXTS) if os.path.isfile(x)]
+    if key in ("anomalies", "hot"):
+        pngs += [x for g in SP.defect_maps(out, m) for x in g[1]][:12]
+    for t, ps in SP.phase_plots(out, m, p, stems or files):
+        if any(t.startswith(w) for w in STEP_PLOTS.get(key, ())):
+            pngs += ps
+    if key in STEP_TABS:
+        links.append((f"{SP.safe(m)}_{STEP_TABS[key][0]}.html", STEP_TABS[key][1]))
+    links += [(f"{root}image/{s_}.html", f"image {s_}") for s_ in stems[-6:]]
+    html_ = "".join(f"<a class='btn' href='{SP.esc(u)}'>{SP.esc(l)} →</a>" for u, l in links)
+    return (f"<div class='btns'>{html_}</div>" if html_ else ""), list(dict.fromkeys(pngs))
+
+
 def write_module(out, m, p, ims, prows, nav, camp, reviews):
     """modules/<m>_phase<p>_summary.html and summaries/phase<p>/Summary_<ACM>_<m>_phase<p>.txt"""
     root = "../"
     steps = step_data(p, ims, prows)
-    basic = basic_numbers(ims) if p == 1 else None
+    basic = basic_sets(ims) if p == 1 else []
     acms = sorted({str(x.get("acm")) for x in list(ims) + list(prows) if x.get("acm")}, key=lambda a: (len(a), a))
     acm = "+".join(acms) or "?"                      # a module read through several boards: every ACM
     stems = [im["stem"] for im in ims]
@@ -279,6 +338,9 @@ def write_module(out, m, p, ims, prows, nav, camp, reviews):
     with open(os.path.join(d, "." + tname + ".json"), "w") as fh:          # for --export-summary
         json.dump(dict(module=m, acm=acm, phase=p, stems=stems, text=text, inputs=inputs, name=tname), fh)
     ph = SP.PHASES[p].split(" · ")[0]
+    def plot_html(key, files):
+        lk, ps = step_plots(out, m, p, key, files, prows)
+        return lk + (f"<details><summary>plots ({len(ps)})</summary>{SP.thumbs(ps, out, root)}</details>" if ps else "")
     cards = []
     for key, label, look, files, res in steps:
         state = "pass" if files else "na"
@@ -287,19 +349,12 @@ def write_module(out, m, p, ims, prows, nav, camp, reviews):
                      f"<span class='chip c-{state}'>{'data: ' + str(len(files)) if files else 'no data yet'}</span>"
                      f"<span class='ckst' id='cs_{key}'></span></div>"
                      + (f"<div class='small'>{'<br>'.join(SP.esc(r) for r in res)}</div>" if res else "")
-                     + f"<div class='small muted'>look at: {SP.esc(look)}</div>"
+                     + f"<div class='small muted'>look at: {SP.esc(look)}</div>" + plot_html(key, files)
                      + (f"<details><summary>files ({len(files)})</summary><div class='small'>{fl}</div></details>" if files else "")
                      + f"<details class='ckd'><summary>Normal? YES / NO, comments</summary><div class='ck' data-key='{key}'></div></details></div>")
-    btab = ""
-    if basic:
-        btab = ("<h2>CCD analysis results (as commissioning_basictest.py)</h2><div class='tw'><table><tr><th>extension</th>"
-                "<th>single-skip resolution [ADU]</th><th>single-skip resolution [e-]</th>"
-                f"<th>{basic['nskips'] or '–'} skips: calibration [ADU/e-]</th><th>{basic['nskips'] or '–'} skips: resolution [e-]</th></tr>"
-                + "".join(f"<tr><td><span class='dot' style='background:{SP.COLS[r['ext']]}'></span>{r['ext']}</td><td>{_f(r['single_adu'])}</td>"
-                          f"<td>{_f(r['single_e'])}{'' if r['single_e_gain'] == 'many-skip' else ' <span class=muted>(prior gain)</span>'}</td>"
-                          f"<td>{_f(r['gain'], 4)}</td><td>{_f(r['res_e'])}</td></tr>" for r in basic["rows"])
-                + f"</table></div><div class='small muted'>Single skip: {SP.esc(basic['single'] or '–')}; its noise in ADU is "
-                  f"converted with the gain of {SP.esc(basic['multi'] or '–')} (as the basic-test script).</div>")
+    btab = (f"<h2>CCD analysis results (as commissioning_basictest.py)</h2>{basic_table(basic, SP.esc, _f, SP.COLS)}"
+            "<div class='small muted'>The single-skip noise in ADU is converted to e- with the gain of the image with "
+            "resolved peaks (as the basic-test script).</div>") if basic else ""
     n_data = sum(1 for s in steps if s[3])
     body = (f"<h1>{SP.esc(m)} · {SP.esc(ph)} summary</h1><div class='muted'>ACM {SP.esc(acm)} · {SP.esc(SP.PHASES[p])} · "
             f"{n_data} of {len(steps)} steps of the plan have data · <span id='nck'></span></div>"
@@ -365,9 +420,9 @@ def write_campaign(out, p, mods_info, camp):
     if p == 1 and any(x.get("basic") for x in mods_info):
         basic = ("<h2>CCD analysis results (as commissioning_basictest.py)</h2><div class='tw'><table><tr><th>module</th><th>ext</th>"
                  "<th>single skip [ADU]</th><th>single skip [e-]</th><th>calibration [ADU/e-]</th><th>resolution [e-]</th></tr>"
-                 + "".join(f"<tr><td>{SP.esc(x['module'])}</td><td>{r['ext']}</td><td>{_f(r['single_adu'])}</td><td>{_f(r['single_e'])}</td>"
-                           f"<td>{_f(r['gain'], 4)}</td><td>{_f(r['res_e'])}</td></tr>"
-                           for x in mods_info if x.get("basic") for r in x["basic"]["rows"]) + "</table></div>")
+                 + "".join(f"<tr><td>{SP.esc(x['module'])} <span class='muted small'>{SP.esc(b['label'])}</span></td><td>{r['ext']}</td>"
+                           f"<td>{_f(r['single_adu'])}</td><td>{_f(r['single_e'])}</td><td>{_f(r['gain'], 4)}</td><td>{_f(r['res_e'])}</td></tr>"
+                           for x in mods_info for b in x.get("basic") or [] for r in b["rows"]) + "</table></div>")
     body = (f"<h1>{SP.esc(SP.PHASES[p])}: every module</h1><div class='btns'>{btabs}</div>"
             f"<div class='small muted'>● the step has data · the colour: green = checked Normal: YES, red = NO (from the "
             f"checks on each module's summary page). Click a module for its checklist; the text summaries (with every "

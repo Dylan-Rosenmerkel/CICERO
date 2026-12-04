@@ -198,6 +198,8 @@ The comment panel stays on the right while the page scrolls (fold it with **fold
 |---|---|
 | module **Summary** (`modules/<m>.html`) | each extension's best dark-current rate, noise, gain, CTI, serial-register charge (and the PSD σ of its traces), the reasons of its verdict; the phases with data; trends; reviews; the full reports |
 | **Phase N** (`modules/<m>_phase<N>.html`) | the phase's datasets (images of one setting taken in one go, labelled by time and parameters): dark current by extension (clusters removed filled, all pixels open), the basic-test numbers (Phase 1), the dark charge along the serial register, pixel-charge histograms overlaid, a table, the fits; datasets compared in three units; **Traces and noise spectra** of the phase; composites and defect maps (the 2×2 plots with all extensions); the phase's plots, additional analyses and reports |
+| **Phase N traces and PSD** (`modules/<m>_phase<N>_traces.html`) | every extension's trace and PSD trace plotted as in the basic-test script, the numbers, the interactive viewer |
+| **Phase N summary** (`modules/<m>_phase<N>_summary.html`) | the checklist of the plan: each step's data, results, plots (drop-down), links, Normal? YES / NO and comments |
 | **Dark current** (`_dc`) | every image's extensions side by side, units per binned pixel / per unbinned pixel / rate, the spread between extensions, trends, every fit, the series report |
 | **Clusters & gain** (`_clusters`) | gain and events per image, the cluster zoom-ins, g(n), the Fe-55 composites, widths vs energy, histograms |
 | **Noise** (`_noise`) | read noise and baseline per image, **Traces and noise spectra**, the crosstalk matrix, correlated noise, skip variance, illumination |

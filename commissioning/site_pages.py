@@ -204,6 +204,7 @@ def build(out, cores, ccd_rows, mods_of, camp, reviews, cdata=None):
     phases_of = {m: sorted({im["phase"] for im in by_mod[m]} | {r.get("phase") or 1 for r in pk.get(m, [])},
                            key=lambda p: (p == "other", str(p))) for m in mods}
     nav = dict(mods=mods, phases=phases_of, packet=pk)
+    trace_pngs(out, pk, camp)
     n_img = 0
     import phase_summary as PS
     summaries = {}
@@ -216,6 +217,8 @@ def build(out, cores, ccd_rows, mods_of, camp, reviews, cdata=None):
         write_module(out, m, ims, per_phase, rows_of.get(m, {}), nav, camp, reviews)
         for p, dss in per_phase.items():
             write_phase(out, m, p, dss, rows_of.get(m, {}), nav, camp)
+            if any((r.get("phase") or 1) == p for r in pk.get(m, [])):
+                write_traces(out, m, p, [r for r in pk[m] if (r.get("phase") or 1) == p], nav, camp)
             if p != "other":                          # the phase's checklist and its text summary
                 summaries.setdefault(p, []).append(PS.write_module(
                     out, m, p, [im for im in ims if im["phase"] == p],
@@ -287,6 +290,8 @@ body.rvon main{margin-right:364px}@media (min-width:1700px){body.rvon main{margi
 body:not(.rvon) #rvp{top:auto;bottom:12px;width:auto}body:not(.rvon) #rvp .rvs,body:not(.rvon) #rvp #rv{display:none}
 @media (max-width:1100px){#rvp{left:8px;right:8px;top:auto;width:auto;max-height:55vh}body.rvon main{margin-right:auto;padding-bottom:58vh}}
 @media print{#rvp{display:none}}
+.jump{position:sticky;top:41px;z-index:4;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;background:var(--bg);padding:6px 0;margin:6px 0;border-bottom:1px solid var(--line);font-size:13px}
+.jump a.jb{border:1px solid var(--accent);border-radius:8px;padding:1px 9px}h2[id],div[id]{scroll-margin-top:90px}
 .thumbs{display:flex;flex-wrap:wrap;gap:6px}.thumbs a{display:block;width:calc(25% - 6px);min-width:220px}.thumbs img{width:100%;min-width:0;margin:0}.thumbs .cap{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 """
 
@@ -564,7 +569,33 @@ PACKET_COLS = [("traces", "traces", ""), ("psd_traces", "PSD traces", ""), ("psd
                ("read_noise_e", "read noise", "e-"), ("gain", "gain", "ADU/e-")]
 
 
-def packet_html(root, prows, phase=None):
+def trace_pngs(out, pk, camp):
+    """the plot of every trace / PSD trace of the packet rows (trace_plots/, made once): r['plots'] = [(kind, png
+    relative to the campaign, file name)]"""
+    import trace_plots as TP
+    paths = {}
+    for q in ((camp.data.get("inputs") if camp is not None and hasattr(camp, "data") else None) or {}):
+        paths.setdefault(os.path.basename(q), q)
+    for rows in pk.values():
+        for r in rows:
+            r["plots"] = []
+            for f_ in sorted(x[0] for x in ((r.get("history") or {}).get("rows") or [])):
+                n = os.path.basename(f_)
+                if not n.startswith(("trace_", "psd_")):
+                    continue
+                try:
+                    pth = TP.png(out, paths.get(n, f_))
+                except Exception:                      # unreadable file: the numbers and the viewer stay
+                    pth = None
+                if pth:
+                    r["plots"].append(("psd" if n.startswith("psd_") else "trace", os.path.relpath(pth, out), n))
+
+
+def traces_page(m, p):
+    return f"{safe(m)}_phase{p}_traces.html"
+
+
+def packet_html(root, prows, phase=None, m=None):
     """Traces and noise spectra (level-0 traces, PSD traces) of a module: per phase (None: every phase, with a phase
     column) and extension the numbers, the verdict and its reasons, the interactive trace / spectrum pages. "" if none."""
     rows = sorted([r for r in prows or [] if phase is None or (r.get("phase") or 1) == phase],
@@ -588,9 +619,19 @@ def packet_html(root, prows, phase=None):
             if x not in links:
                 links.append(x)
     h += "</table></div>"
-    btn = "".join(f"<a class='btn' href='{root}{esc(x)}'>trace view and noise spectrum{f' (phase {p})' if phase is None and len(links) > 1 else ''} →</a>"
+    btn = "".join(f"<a class='btn' href='{root}{esc(x)}'>interactive trace view and noise spectrum{f' (phase {p})' if phase is None and len(links) > 1 else ''} →</a>"
                   for p, x in links)
-    return (h + (f"<div class='btns'>{btn}</div>" if btn else "")
+    if m is not None:
+        for p_ in sorted({r.get("phase") or 1 for r in rows}, key=str):
+            btn = (f"<a class='btn' style='border-color:var(--accent)' href='{root}modules/{traces_page(m, p_)}'>📈 trace and PSD "
+                   f"plots{f' (phase {p_})' if phase is None else ''} →</a>") + btn
+    pl = [(r["ext"], k, png, n) for r in rows for k, png, n in r.get("plots") or []]
+    drop = ""
+    if pl:
+        drop = (f"<details><summary>Trace and PSD plots ({len(pl)})</summary><div class='thumbs'>"
+                + "".join(f"<a href='{root}{esc(png)}'><img src='{root}{esc(png)}' loading='lazy'><div class='cap'>{esc(e)} · "
+                          f"{'PSD' if k == 'psd' else 'trace'} · {esc(n)}</div></a>" for e, k, png, n in sorted(pl)) + "</div></details>")
+    return (h + (f"<div class='btns'>{btn}</div>" if btn else "") + drop
             + "<div class='muted small'>PSD σ: the noise from the power spectrum of the PSD traces (CDS: after correlated "
               "double sampling); the trace view shows the raw waveform per pixel with the integration windows.</div>")
 
@@ -810,7 +851,7 @@ def write_phase(out, m, p, dss, rows, nav, camp=None):
         dm_html = ("<div class='muted small'>None for this module yet: the median composite of every group of images of one "
                    "size, with hot / cold columns and pixels (the group's Image_4 method; best with >= 6 full-array images). "
                    "Made by <code>--defect-map</code> (on in every <code>--phase</code>).</div>")
-    pk_html = packet_html(root, nav.get("packet", {}).get(m), p)
+    pk_html = packet_html(root, nav.get("packet", {}).get(m), p, m)
     an_html = analyses_html(out, root, m, camp, p if p != "other" else None, nav["mods"]) if p != "other" else ""
     plots_html = "".join(f"<details><summary>{esc(t)} ({len(ps)})</summary>{thumbs(ps, out, root)}</details>"
                          for t, ps in phase_plots(out, m, p, stems))
@@ -821,14 +862,20 @@ def write_phase(out, m, p, dss, rows, nav, camp=None):
             + (f"<a class='btn' style='border-color:var(--accent)' href='{safe(m)}_phase{p}_summary.html'>📋 {esc(PHASES[p].split(' · ')[0])}"
                f" checklist and summary (export) →</a>" if p != "other" else "")
             + "".join(f"<a class='btn' href='#{d['id']}'>{esc(d['label'].split(' · ')[0])}</a>" for d in dss) + "</div>"
+            + jump_bar(m, p, [("bt", "Basic test", bool(basic_html(dss, p))), ("dss", "Datasets", bool(dss)),
+                              ("cmp", "Compared", len(dss) > 1), ("sec-tr", "Traces & PSD", bool(pk_html)),
+                              ("sec-comp", "Composites & defect maps", True), ("sec-fe", "Fe-55 / Am-241", True),
+                              ("sec-plots", "Plots", bool(plots_html)), ("sec-an", "Analyses", bool(an_html)),
+                              ("sec-rep", "Reports", bool(rep_html))],
+                       nav.get("packet", {}).get(m), root)
             + basic_html(dss, p) +
             f"<div id='dss'></div><div id='cmp'></div>"
-            + (f"<h2>Traces and noise spectra</h2>{pk_html}" if pk_html else "")
-            + f"<h2>Composite images and defect maps</h2>{dm_html}"
-            f"<h2>Fe-55 / Am-241 composite (MakeComposite, on the g(n)-corrected clusters when there are)</h2>{comp_html}"
-            + (f"<h2>Plots of this phase</h2>{plots_html}" if plots_html else "")
-            + (f"<h2>Additional analyses</h2>{an_html}" if an_html else "")
-            + (f"<h2>Reports for this phase</h2>{rep_html}" if rep_html else "")
+            + (f"<h2 id='sec-tr'>Traces and noise spectra</h2>{pk_html}" if pk_html else "")
+            + f"<h2 id='sec-comp'>Composite images and defect maps</h2>{dm_html}"
+            f"<h2 id='sec-fe'>Fe-55 / Am-241 composite (MakeComposite, on the g(n)-corrected clusters when there are)</h2>{comp_html}"
+            + (f"<h2 id='sec-plots'>Plots of this phase</h2>{plots_html}" if plots_html else "")
+            + (f"<h2 id='sec-an'>Additional analyses</h2>{an_html}" if an_html else "")
+            + (f"<h2 id='sec-rep'>Reports for this phase</h2>{rep_html}" if rep_html else "")
             + f"<h2>More on this module</h2><div class='btns'>{st_html}</div>"
             + review_block(f"Reviews and notes: {PHASES[p].split(' · ')[0]}"))
     script = r"""const DS=__DATA__,EX=["EXT1","EXT2","EXT3","EXT4"];let tag="masked";
@@ -848,7 +895,7 @@ function card(d){const mm=d.means,anyR=EX.some(e=>mm[e]&&mm[e].resolved);if(!any
   ${d.fits.length?`<h3>Dark-current fits of the latest image (all pixels | clusters removed)</h3><div class="thumbs">${d.fits.map(x=>`<a href="../${x}"><img src="../${x}" loading="lazy"><div class="cap">${esc(x.split("_").pop().replace(".png",""))}</div></a>`).join("")}</div>`:""}
   ${Object.keys(d.sr||{}).length?`<details><summary>Dark charge along the serial register (latest image)</summary>${srplot(d.sr,d.params)}</details>`:""}
   <details><summary>Images (${d.images.length})</summary><div class="small">${im}</div></details></div>`;}
-function draw(){if(!DS.length)return;document.getElementById("dss").innerHTML=`<h2>Datasets <span class="small muted">histograms: <select id="tg"><option value="masked">clusters removed</option><option value="unmasked">all pixels</option></select></span></h2>`+DS.map(card).join("");
+function draw(){if(!DS.length)return;document.getElementById("dss").innerHTML=`<h2 id="dss-h">Datasets <span class="small muted">histograms: <select id="tg"><option value="masked">clusters removed</option><option value="unmasked">all pixels</option></select></span></h2>`+DS.map(card).join("");
  const tg=document.getElementById("tg");tg.value=tag;tg.onchange=()=>{tag=tg.value;draw();};
  if(DS.length>1){const c=document.getElementById("cmp");const u=document.getElementById("unit")?.value||"bin";
   const groups=DS.map((d,i)=>({name:`#${i+1}`,sub:`${d.params.npbin}x${d.params.nsbin} · ${d.params.ndcm} sk`,pts:EX.filter(e=>d.means[e]).map(e=>({y:d.means[e].resolved?unit(d,d.means[e].dc_m):null,e:null,c:col(e),lab:`#${i+1} ${e}`,short:e.replace("EXT","")}))}));
@@ -899,22 +946,64 @@ def decorate_packet_pages(out, nav):
                     fh.write(html_)
 
 
+def jump_bar(m, p, secs, prows, root):
+    """the sections of a phase page as links that stay at the top while the page scrolls, with the checklist and the
+    trace plots"""
+    extra = ""
+    if p != "other":
+        extra += f"<a class='jb' href='{safe(m)}_phase{p}_summary.html'>📋 checklist</a>"
+    if any((r.get("phase") or 1) == p for r in prows or []):
+        extra += f"<a class='jb' href='{traces_page(m, p)}'>📈 trace & PSD plots</a>"
+    return ("<div class='jump'>" + "".join(f"<a href='#{i}'>{esc(l)}</a>" for i, l, ok in secs if ok) + extra + "</div>")
+
+
+def write_traces(out, m, p, rows, nav, camp):
+    """modules/<m>_phase<p>_traces.html: every extension's trace and PSD trace plotted (as the basic-test script),
+    with the numbers and the interactive viewer"""
+    root = "../"
+    ph = PHASES[p].split(" · ")[0]
+    secs, links = [], []
+    for r in sorted(rows, key=lambda r: r["ext"]):
+        e, v = r["ext"], r.get("values") or {}
+        why = "; ".join(x[2] for x in r.get("reasons") or [] if len(x) > 2) or "–"
+        for _, href in r.get("links") or []:
+            if href not in links:
+                links.append(href)
+        imgs = "".join(f"<a href='{root}{esc(png)}'><img src='{root}{esc(png)}' loading='lazy'><div class='cap'>"
+                       f"{'PSD' if k == 'psd' else 'trace'} · {esc(n)}</div></a>" for k, png, n in sorted(r.get("plots") or []))
+        secs.append(f"<h2 id='{e}'><span class='dot' style='background:{COLS.get(e, '#888')}'></span>{esc(e)} "
+                    f"<span class='small muted'>{esc(r.get('ccd') or '')}</span> <span class='chip c-{esc(r.get('verdict', 'na'))}'>"
+                    f"{esc(r.get('verdict', 'na'))}</span></h2><div class='small'>PSD σ {f(v.get('psd_sigma_adu'))} ADU · σ CDS "
+                    f"{f(v.get('psd_sigma_cds_adu'))} ADU · traces {f(v.get('traces'))} · PSD traces {f(v.get('psd_traces'))}"
+                    f"<br><span class='muted'>{esc(why)}</span></div>"
+                    + (f"<div class='thumbs big'>{imgs}</div>" if imgs else "<div class='muted small'>no plot (file not readable)</div>"))
+    body = (f"<h1>{esc(m)} · {esc(ph)} · traces and PSD</h1><div class='muted small'>As the basic-test script: the trace "
+            f"(first 2.5 ms, pedestal and signal windows coloured; one pixel's skips below) and the PSD trace (samples with σ and "
+            f"σ_CDS, full-resolution and averaged spectrum). Click a plot to enlarge; ◀ ▶ step through them.</div>"
+            f"<div class='btns'><a class='btn' href='{safe(m)}_phase{p}.html'>← {esc(ph)} page</a>"
+            + (f"<a class='btn' href='{safe(m)}_phase{p}_summary.html'>{esc(ph)} checklist →</a>" if p != "other" else "")
+            + "".join(f"<a class='btn' href='{root}packet/{esc(h)}'>interactive trace view and noise spectrum →</a>" for h in links)
+            + "".join(f"<a class='btn' href='#{r['ext']}'>{esc(r['ext'])}</a>" for r in sorted(rows, key=lambda r: r["ext"])) + "</div>"
+            + "".join(secs) + review_block(f"Reviews and notes: {ph} traces and PSD"))
+    css = ".thumbs.big a{width:calc(50% - 6px);min-width:340px}"
+    page(os.path.join(out, "modules", traces_page(m, p)), f"{m} · {ph} traces and PSD · CICERO", f"<style>{css}</style>" + body,
+         root, topbar(root, [("Home", f"{root}index.html"), (m, f"{safe(m)}.html"), (ph, f"{safe(m)}_phase{p}.html"),
+                             ("traces and PSD", None)], m, nav, "phase", p),
+         tabs(root, m, nav, p, {}), review_script(camp, m, f"phase{p}", f"{m} {ph} traces and PSD", f"whole {ph}", "traces")
+         if camp is not None else "", reviews=camp is not None)
+
+
 def basic_html(dss, p):
-    """Phase 1: the numbers of the basic-test script (commissioning_basictest.py) from this phase's images"""
+    """Phase 1: the numbers of the basic-test script (commissioning_basictest.py) from this phase's images, per ACM"""
     if p != 1:
         return ""
     import phase_summary as PS
-    b = PS.basic_numbers([im for d in dss for im in d["images"]])
-    if not b:
+    sets = PS.basic_sets([im for d in dss for im in d["images"]])
+    if not sets:
         return ""
-    return ("<h2>Basic test results</h2><div class='tw'><table><tr><th>extension</th><th>single-skip resolution [ADU]</th>"
-            f"<th>single-skip resolution [e-]</th><th>{b['nskips'] or '–'} skips: calibration [ADU/e-]</th>"
-            f"<th>{b['nskips'] or '–'} skips: resolution [e-]</th></tr>"
-            + "".join(f"<tr><td><span class='dot' style='background:{COLS[r['ext']]}'></span>{r['ext']}</td><td>{f(r['single_adu'])}</td>"
-                      f"<td>{f(r['single_e'])}{'' if r['single_e_gain'] == 'many-skip' else ' <span class=muted>(prior gain)</span>'}</td>"
-                      f"<td>{f(r['gain'], 4)}</td><td>{f(r['res_e'])}</td></tr>" for r in b["rows"])
-            + f"</table></div><div class='small muted'>As commissioning_basictest.py: the single-skip noise of {esc(b['single'] or '–')} "
-              f"in ADU, converted to e- with the gain measured on {esc(b['multi'] or '–')}.</div>")
+    return ("<h2 id='bt'>Basic test results</h2>" + PS.basic_table(sets, esc, f, COLS)
+            + "<div class='small muted'>As commissioning_basictest.py: the single-skip noise of the 1-skip image in ADU, "
+              "converted to e- with the gain measured on the image with resolved peaks closest to 500 skips, per ACM.</div>")
 
 
 # ---- image page ----------------------------------------------------------------------------------------------------
@@ -1163,7 +1252,7 @@ def write_topics(out, m, ims, ds_of, rows, nav, camp):
             sv = g("skip_variance", "*.png")
             arr = g("array_noise", "*.png")
             XT = [dict(n=i + 1, label=im["label"], m=im["crosstalk"]) for i, im in enumerate(ims) if im.get("crosstalk")]
-            pk = packet_html(root, nav.get("packet", {}).get(m))
+            pk = packet_html(root, nav.get("packet", {}).get(m), None, m)
             body = ("<div id='c1'></div><div class='row2' id='tr'></div><h2>Numbers by image</h2><div id='mt'></div>"
                     + (f"<h2>Traces and noise spectra (level-0 traces, PSD traces)</h2>{pk}" if pk else "")
                     + "<h2>Crosstalk between the CCDs</h2><div id='xt'></div>"
