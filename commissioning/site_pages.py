@@ -935,10 +935,14 @@ def write_phase(out, m, p, dss, rows, nav, camp=None, info=None):
             (f"{len(dss)} dataset(s) · {sum(len(d['images']) for d in dss)} image(s)" if dss else "No data in this phase yet."))
     body = (f"<h1>{esc(m)} · {esc(PHASES[p])}</h1><div class='muted'>{head}</div>"
             f"<div class='btns'><a class='btn' href='{safe(m)}.html'>← {esc(m)} summary</a>"
-            + ("<button class='btn' id='exp'>⬇ Export summary (.txt)</button>" if info else "")
+            + ("<button class='btn' id='pdfb' style='border-color:var(--accent)'>⬇ Export PDF</button>"
+               "<button class='btn' id='exp'>⬇ Export summary (.txt)</button>" if info else "")
+            + (f"<a class='btn' href='{root}summaries/phase{p}/{esc(info['file'][:-4])}.pdf'>PDF of the last --export-summary</a>"
+               if info and os.path.isfile(os.path.join(out, "summaries", f"phase{p}", info["file"][:-4] + ".pdf")) else "")
             + "<span class='small muted' style='align-self:center'>histograms: <select class='tg'><option value='masked'>clusters "
               "removed</option><option value='unmasked'>all pixels</option></select></span></div>"
-            + (f"<div class='small muted'>The steps of the commissioning plan. Click a step to see its data and plots and to "
+            + "<pre id='printsum' class='printonly'></pre>"
+            + (f"<div class='small muted noprint'>The steps of the commissioning plan. Click a step to see its data and plots and to "
                f"check it.</div><div class='steps'>{rows_html}</div>" if steps else "")
             + (f"<h2>More in this phase</h2>{more}" if more else "")
             + review_block(f"Comments: {ph}"))
@@ -948,7 +952,11 @@ def write_phase(out, m, p, dss, rows, nav, camp=None, info=None):
            ".step .sn{color:var(--muted);min-width:18px}.step .sl{flex:0 1 auto}.step .sr1{margin-left:auto;font-weight:400;text-align:right;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}"
            ".step .sb{padding:4px 14px 12px;border-top:1px solid var(--line)}.ckst{font-size:12px;font-weight:700}.ck-yes{color:var(--pass)}"
            ".ck-no{color:var(--fail)}.ck-none{color:var(--muted);font-weight:400}.ckbox{margin-top:10px;padding:8px 10px;border:1px dashed var(--line);border-radius:8px}"
-           "@media print{.top,.tabs,.btns,.swr-form{display:none}details{display:block}main{margin:0!important}}")
+           ".printonly{display:none}@media print{.top,.tabs,.btns,.swr-form,.swr-x,#rvp,.ckbox .swr-form,select{display:none!important}"
+           ".printonly{display:block;white-space:pre-wrap;font:9px/1.35 monospace;page-break-after:always}main{margin:0!important;max-width:none}"
+           "body{background:#fff;color:#000}.step,.card{background:#fff}.thumbs a,svg.ch,table{break-inside:avoid-page}.noprint{display:none}"
+           ".step>summary{break-after:avoid-page}.step>summary:before{content:''}.tw{overflow:visible}td,th{white-space:normal;font-size:10px}"
+           ".thumbs a{width:calc(50% - 6px)}svg.ch{max-width:100%}}")
     sd = dict(m=m, p=p, stems=(info or {}).get("stems") or stems, text=(info or {}).get("text") or "",
               file=(info or {}).get("file") or "", keys=[x[0] for x in steps], cid=_campaign_id(camp) if camp is not None else "")
     script = r"""__CARDJS__
@@ -981,6 +989,11 @@ function drawChecks(){if(typeof SWR==="undefined")return;const rs=mine();let n=0
  const rv=document.getElementById("rv");if(rv)SWR.form(rv,r=>{const t=r.target||{};return t.module===SD.m&&t.tool==="phase"+SD.p&&!t.tab;},{tool:"phase"+SD.p,module:SD.m},"",CH,{});}
 if(typeof SWR!=="undefined")SWR.init({campaign:SD.cid,root:"../",page:SD.m+" Phase "+SD.p,same:()=>true,onChange:drawChecks});
 drawChecks();
+function forPrint(){const shut=[...document.querySelectorAll("main details:not([open])")];shut.forEach(d=>d.open=true);   // every step unfolded, the summary text first
+ document.getElementById("printsum").textContent=filled();return shut;}
+const pb=document.getElementById("pdfb");if(pb)pb.onclick=()=>{const shut=forPrint(),t=document.title;document.title=SD.file.replace(/\.txt$/,"");
+ setTimeout(()=>{window.print();shut.forEach(d=>d.open=false);document.title=t;},300);};
+if(location.search.includes("print"))forPrint();   // page.html?print: ready to print (headless browsers)
 const xb=document.getElementById("exp");if(xb)xb.onclick=()=>{const b=new Blob([filled()],{type:"text/plain"});const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=SD.file;a.click();};
 if(location.hash.startsWith("#st_")){const d=document.getElementById(location.hash.slice(1));if(d)d.open=true;}""".replace(
         "__CARDJS__", CARD_JS).replace("__DATA__", json.dumps(data, default=str)).replace("__SD__", json.dumps(sd, default=str))

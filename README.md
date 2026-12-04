@@ -80,7 +80,7 @@ run_CICERO phase3.txt --phase 3 --campaign ~/comm/LSM2026                       
   numbers of the basic-test script (single-skip resolution in ADU and e-, calibration and resolution with many
   skips). `campaign/phase<N>_summary.html` shows every module; every run writes
   `summaries/phase<N>/Summary_<ACM>_<module>_phase<N>.txt` (the basic-test layout, with every comment of the phase).
-  **Export summary** on the page downloads it with the latest comments; `run_CICERO --campaign DIR --export-summary
+  **Export PDF** (the summary text with the checks and every comment, then every step unfolded with its plots; the browser's Save as PDF) and **Export summary** (.txt) on the page downloads it with the latest comments; `run_CICERO --campaign DIR --export-summary
   [--phase N]` writes it with a PDF of the plots.
 - **Comments:** the comment panel stays on the right while you scroll (**fold** hides it) and records the section
   you are looking at.
