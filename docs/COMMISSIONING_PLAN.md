@@ -32,7 +32,7 @@ run_CICERO phase3.txt      --phase 3 --campaign DIR
   serial-register images.
 - **Fits on every image.** Every image gets its dark-current fit twice: with all pixels and with the clusters
   removed.
-- **The checklist of each phase.** Each phase page links to the module's phase summary: every step below with the
+- **The phase page is the checklist.** Every step below is a row of the phase page with the
   data found for it, the results, and a Normal? YES / NO check with comments. `summaries/phase<N>/` holds the text
   (basic-test layout, every comment); `run_CICERO --campaign DIR --export-summary --phase N` adds the PDF.
 - **Traces as text** (`trace_ch<k>_<ACM>_...csv`, `psd_ch<k>_...csv`, from the basic-test DAQ) are read like the
@@ -45,8 +45,7 @@ Open `DIR/index.html`. It has a box per module and extension; click a module.
 | page | what it holds |
 |---|---|
 | **Summary** | each extension's numbers and the reasons for its verdict, the phases with data, the trends, the reviews |
-| **Phase N summary** | the checklist of the plan's steps (data, results, YES / NO, comments) and the export |
-| **Phase 1 / 2 / 3** | the datasets of that phase (images of one setting taken in one go) with the dark current by extension, the histograms and the fits; the datasets compared; on Phase 1, **Traces and noise spectra**; the composites, defect maps, plots and reports of the phase |
+| **Phase 1 / 2 / 3** | the steps below, one row each (data found, key number, check); click a step for its datasets, fits, plots, links (image pages, interactive traces, defect maps, Fe-55 composite) and the YES / NO check; **More in this phase** for the rest; **Export summary** |
 | **Dark current**, **Clusters & gain**, **Noise**, **Defects**, **Images** | one topic over every image of the module, numbered #1, #2, … in time order |
 | an image (click it anywhere) | the ds9-like viewer, every number, both dark-current fits, its cluster zoom-ins |
 | **all CCDs** (top right) | every CCD of the campaign: the grid, what needs attention, distributions, every number (CSV), the studies over several modules, the criteria |

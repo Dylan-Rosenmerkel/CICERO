@@ -299,9 +299,10 @@ for CCDs with resolved peaks (noise < 0.35 e-).
 
 ### Phase summaries (`--export-summary`)
 
-For every module and phase, `modules/<m>_phase<N>_summary.html` lists the steps of the commissioning plan: the data
-found for each step (matched by size, binning, number of skips and exposure; e.g. Phase 2 "SR measurement 100×5"
-takes the images binned 100×5 with >= 100 skips), the results, and a check: open **Normal? YES / NO**, choose
+For every module and phase, the phase page `modules/<m>_phase<N>.html` lists the steps of the commissioning plan: the data
+found for each step (matched by size, binning, number of skips and exposure; e.g. Phase 2 \"SR measurement 100×5\"
+takes the images binned 100×5 with >= 100 skips) and its key number, one row per step. Unfolded, a step shows its
+datasets, fits, plots and links (image pages, interactive traces, topic tabs) and its check: choose
 ✔ approved (YES), ▲ concern or ✖ rejected (NO) and comment. On Phase 1 the table of the basic-test script
 (`commissioning_basictest.py`): the single-skip resolution in ADU of the 1-skip image, in e- with the gain of the image
 with resolved peaks closest to 500 skips, and that image's calibration and resolution. `campaign/phase<N>_summary.html`

@@ -2,8 +2,8 @@
 Plan", P.P.) with the data CICERO found for each, its results, a "Normal? YES / NO" check with comments, and the
 basic-test numbers of commissioning_basictest.py (single-skip resolution, calibration and resolution with many skips).
 
-  modules/<module>_phase<N>_summary.html   the module's checklist for one phase (checks and comments: the campaign's
-                                           reviews; the comment panel follows the page)
+  modules/<module>_phase<N>.html           the phase page is the checklist: one row per step, unfolded it shows the
+                                           step's data and plots and its check (site_pages.write_phase)
   campaign/phase<N>_summary.html           every module of the phase: which steps have data, which are checked
   summaries/phase<N>/Summary_<ACM>_<module>_phase<N>.txt   the summary as text, in the layout of the basic-test
                                            summary file, with every comment of the phase (written by every run; the
@@ -289,54 +289,9 @@ def fill_text(text, reviews, m, p, stems):
     return text.replace("@@COMMENTS@@", "\n".join(_rv_line(r) for r in rs) or "  (none yet)")
 
 
-STEP_PLOTS = {"tracks": ("Cluster widths",), "noise": ("Correlated noise", "Array noise"), "skipvar": ("Skip variance",),
-              "led": ("Illumination",), "drift": ("Scan",), "scans": ("Scan",), "hot": (), "anomalies": ()}
-STEP_TABS = {"anomalies": ("defects", "Defects tab"), "hot": ("defects", "Defects tab"), "tracks": ("clusters", "Clusters & gain tab"),
-             "noise": ("noise", "Noise tab"), "skipvar": ("noise", "Noise tab"), "drift": ("dc", "Dark current tab"),
-             "exposure": ("dc", "Dark current tab"), "cont1": ("dc", "Dark current tab")}
-
-
-def step_plots(out, m, p, key, files, prows):
-    """(links html, [png paths]) of one step: where to look and its plots"""
-    root = "../"
-    links, pngs = [], []
-    if key in ("psd", "trace"):                          # the interactive trace view / noise spectrum
-        links += [(u, "📈 " + l) for l, u in SP.trace_links(prows, p, root) if l.lower().startswith(key)]
-    stems = [x for x in files if os.path.isfile(os.path.join(out, "image", x + ".html"))]
-    if stems and key not in ("noise",):
-        pngs += [x for s_ in stems[-4:] for x in (os.path.join(out, "dc_fits", f"{s_}_{e}.png") for e in SP.EXTS) if os.path.isfile(x)]
-    if key in ("anomalies", "hot"):
-        pngs += [x for g in SP.defect_maps(out, m) for x in g[1]][:12]
-    for t, ps in SP.phase_plots(out, m, p, stems or files):
-        if any(t.startswith(w) for w in STEP_PLOTS.get(key, ())):
-            pngs += ps
-    if key in STEP_TABS:
-        links.append((f"{SP.safe(m)}_{STEP_TABS[key][0]}.html", STEP_TABS[key][1]))
-    links += [(f"{root}image/{s_}.html", f"image {s_}") for s_ in stems[-6:]]
-    html_ = "".join(f"<a class='btn' href='{SP.esc(u)}'>{SP.esc(l)} →</a>" for u, l in links)
-    return (f"<div class='btns'>{html_}</div>" if html_ else ""), list(dict.fromkeys(pngs))
-
-
-def nav_bar(m, p, steps, prows, has_bt, root):
-    """the checklist's bar, kept at the top while scrolling: back to the phase page and its sections, the interactive
-    traces, and a jump to any step of the plan"""
-    pg = f"{SP.safe(m)}_phase{p}.html"
-    ph = SP.PHASES[p].split(" · ")[0]
-    back = (f"<a class='jb' href='{pg}'>← {SP.esc(ph)} page</a>"
-            + "".join(f"<a href='{pg}#{i}'>{l}</a>" for i, l in (("dss-h", "Datasets"), ("sec-tr", "Traces & PSD"),
-                                                                    ("sec-comp", "Composites & defect maps"), ("sec-fe", "Fe-55"),
-                                                                    ("sec-plots", "Plots"), ("sec-rep", "Reports")))
-            + "".join(f"<a class='jb' href='{SP.esc(u)}'>📈 {SP.esc(l)}</a>" for l, u in SP.trace_links(prows, p, root)))
-    opts = "".join(f"<option value='#st_{k}'>{i + 1}. {SP.esc(label[:70])}</option>" for i, (k, label, _, _, _) in enumerate(steps))
-    here = ("<span class='sep'>|</span><select onchange='if(this.value)location.hash=this.value' title='go to a step'>"
-            "<option value=''>go to step…</option>" + opts + "</select>"
-            + ("<a href='#bt'>Results</a>" if has_bt else "") + "<a href='#allc-h'>All comments</a>")
-    return f"<div class='jump'>{back}{here}</div>"
-
-
-def write_module(out, m, p, ims, prows, nav, camp, reviews):
-    """modules/<m>_phase<p>_summary.html and summaries/phase<p>/Summary_<ACM>_<m>_phase<p>.txt"""
-    root = "../"
+def write_module(out, m, p, ims, prows, camp, reviews):
+    """the steps of the plan for one module and phase, and summaries/phase<p>/Summary_<ACM>_<m>_phase<p>.txt; returns the
+    data the phase page shows"""
     steps = step_data(p, ims, prows)
     basic = basic_sets(ims) if p == 1 else []
     acms = sorted({str(x.get("acm")) for x in list(ims) + list(prows) if x.get("acm")}, key=lambda a: (len(a), a))
@@ -352,70 +307,8 @@ def write_module(out, m, p, ims, prows, nav, camp, reviews):
     inputs = sorted(q for q in ((camp.data.get("inputs") if camp is not None else None) or {}) if os.path.basename(q) in tfiles)
     with open(os.path.join(d, "." + tname + ".json"), "w") as fh:          # for --export-summary
         json.dump(dict(module=m, acm=acm, phase=p, stems=stems, text=text, inputs=inputs, name=tname), fh)
-    ph = SP.PHASES[p].split(" · ")[0]
-    def plot_html(key, files):
-        lk, ps = step_plots(out, m, p, key, files, prows)
-        return lk + (f"<details><summary>plots ({len(ps)})</summary>{SP.thumbs(ps, out, root)}</details>" if ps else "")
-    cards = []
-    for key, label, look, files, res in steps:
-        state = "pass" if files else "na"
-        fl = "".join(f"<div>{SP.esc(x)}</div>" for x in files[:40]) + (f"<div>… {len(files) - 40} more</div>" if len(files) > 40 else "")
-        cards.append(f"<div class='card v-{state}' id='st_{key}'><div class='sth'><b>{SP.esc(label)}</b>"
-                     f"<span class='chip c-{state}'>{'data: ' + str(len(files)) if files else 'no data yet'}</span>"
-                     f"<span class='ckst' id='cs_{key}'></span></div>"
-                     + (f"<div class='small'>{'<br>'.join(SP.esc(r) for r in res)}</div>" if res else "")
-                     + f"<div class='small muted'>look at: {SP.esc(look)}</div>" + plot_html(key, files)
-                     + (f"<details><summary>files ({len(files)})</summary><div class='small'>{fl}</div></details>" if files else "")
-                     + f"<details class='ckd'><summary>Normal? YES / NO, comments</summary><div class='ck' data-key='{key}'></div></details></div>")
-    btab = (f"<h2 id='bt'>CCD analysis results (as commissioning_basictest.py)</h2>{basic_table(basic, SP.esc, _f, SP.COLS)}"
-            "<div class='small muted'>The single-skip noise in ADU is converted to e- with the gain of the image with "
-            "resolved peaks (as the basic-test script).</div>") if basic else ""
-    n_data = sum(1 for s in steps if s[3])
-    body = (f"<h1>{SP.esc(m)} · {SP.esc(ph)} summary</h1><div class='muted'>ACM {SP.esc(acm)} · {SP.esc(SP.PHASES[p])} · "
-            f"{n_data} of {len(steps)} steps of the plan have data · <span id='nck'></span></div>"
-            f"<div class='btns'><a class='btn' href='{SP.safe(m)}_phase{p}.html'>← {SP.esc(ph)} page</a>"
-            f"<a class='btn' href='{SP.safe(m)}.html'>{SP.esc(m)} summary</a><a class='btn' href='{root}campaign/phase{p}_summary.html'>"
-            f"every module, {SP.esc(ph)} →</a><button class='btn' id='exp'>⬇ Export summary (.txt)</button>"
-            f"<button class='btn' onclick='window.print()'>Print / PDF</button></div>"
-            f"<div class='small muted'>Each step of the commissioning plan: the data found for it, its results and the check. "
-            f"Open “Normal? YES / NO” to check a step: ✔ approved = YES, ▲ concern or ✖ rejected = NO; comment what you saw. "
-            f"Every comment of the phase (also those written on the phase, image and trace pages) is listed at the end and in "
-            f"the exported summary. The PDF with the plots: <code>run_CICERO --campaign DIR --export-summary</code>.</div>"
-            + nav_bar(m, p, steps, prows, bool(btab), root) +
-            f"<h2 id='steps'>Steps of the plan</h2>{''.join(cards)}{btab}"
-            f"<h2 id='allc-h'>All comments of this phase</h2><div class='card' id='allc'></div>"
-            + SP.review_block(f"Comments: {ph} summary"))
-    css = (".jump .sep{color:var(--muted)}.jump select{font:inherit;font-size:13px;max-width:280px}"
-           ".sth{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.sth b{flex:1;min-width:240px}.ckst{font-size:12px;font-weight:700}"
-           ".ck-yes{color:var(--pass)}.ck-no{color:var(--fail)}.ck-none{color:var(--muted)}"
-           "@media print{.top,.tabs,.btns,.swr-form{display:none}details{display:block}details>*{display:block}main{margin:0!important}}")
-    data = dict(m=m, p=p, stems=stems, text=text, file=tname + ".txt", keys=[s[0] for s in steps])
-    script = (r"""const SD=__DATA__;
-function belongs(r){const t=r.target||{};if(t.module!==SD.m&&!(t.tool==="image"&&SD.stems.includes(t.page)))return false;
- return t.tool==="phase"+SD.p||(t.tool==="image"&&SD.stems.includes(t.page))||(SD.p===1&&t.tool==="packet");}
-function line(r){const t=r.target||{};const w=[t.page==="summary"?t.tab:"",t.ext,t.section,t.tool==="image"?"image "+t.page:"",t.tool==="packet"?"trace / PSD page":""].filter(Boolean).join(" · ");
- return `  [${String(r.updated||r.created||"").slice(0,16).replace("T"," ")}] ${r.reviewer||"?"} (${r.status}${w?", "+w:""}): `+String(r.comment||"").replace(/\n/g,"\n    ");}
-function mine(){return (typeof SWR==="undefined"?[]:SWR.all()).filter(belongs).sort((a,b)=>String(a.created||"").localeCompare(String(b.created||"")));}
-function filled(){const rs=mine();return SD.text.replace(/@@CHECK:(\w+)@@/g,(_,k)=>{const q=rs.filter(r=>(r.target||{}).page==="summary"&&(r.target||{}).tab===k);
- const st=q.filter(r=>["approved","concern","rejected"].includes(r.status));const y=st.length?(st[st.length-1].status==="approved"?"YES":"NO"):"not checked yet (YES/NO)";
- return ["Normal?  "+y,"COMMENTS: "].concat(q.map(line)).join("\n");}).replace("@@COMMENTS@@",rs.map(line).join("\n")||"  (none yet)");}
-function drawChecks(){const rs=mine();let n=0;for(const k of SD.keys){const q=rs.filter(r=>(r.target||{}).page==="summary"&&(r.target||{}).tab===k&&["approved","concern","rejected"].includes(r.status));
-  const el=document.getElementById("cs_"+k);if(!el)continue;if(q.length){n++;const y=q[q.length-1].status==="approved";el.className="ckst "+(y?"ck-yes":"ck-no");el.textContent=y?"Normal: YES":"Normal: NO";}else{el.className="ckst ck-none";el.textContent="not checked";}}
- document.getElementById("nck").textContent=`${n} of ${SD.keys.length} checked`;
- const a=mine();document.getElementById("allc").innerHTML=a.length?a.map(r=>`<div class="small"><pre style="white-space:pre-wrap;margin:2px 0;font:inherit">${esc(line(r))}</pre></div>`).join(""):'<span class="muted small">No comment yet.</span>';
- if(typeof SWR!=="undefined")document.querySelectorAll(".ck").forEach(el=>{const k=el.dataset.key;SWR.form(el,r=>{const t=r.target||{};return t.module===SD.m&&t.tool==="phase"+SD.p&&t.page==="summary"&&t.tab===k;},
-  {tool:"phase"+SD.p,module:SD.m,page:"summary",tab:k},"",[["whole module",{}]].concat(["EXT1","EXT2","EXT3","EXT4"].map(e=>[e,{ext:e}])),{});});}
-document.getElementById("exp").onclick=()=>{const b=new Blob([filled()],{type:"text/plain"});const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=SD.file;a.click();};
-if(typeof SWR!=="undefined"){SWR.init({campaign:__CID__,root:"../",page:SD.m+" "+"Phase "+SD.p+" summary",same:()=>true,onChange:()=>{drawChecks();panel();}});}
-function panel(){if(typeof SWR==="undefined"||!document.getElementById("rv"))return;SWR.form(document.getElementById("rv"),r=>{const t=r.target||{};return t.module===SD.m&&t.tool==="phase"+SD.p&&t.page==="summary"&&!t.tab;},
- {tool:"phase"+SD.p,module:SD.m,page:"summary"},"",[["whole module",{}]].concat(["EXT1","EXT2","EXT3","EXT4"].map(e=>[e,{ext:e}])),{});}
-drawChecks();panel();""").replace("__DATA__", json.dumps(data, default=str)).replace("__CID__", json.dumps(SP._campaign_id(camp) if camp is not None else ""))
-    SP.page(os.path.join(out, "modules", f"{SP.safe(m)}_phase{p}_summary.html"), f"{m} · {ph} summary · CICERO",
-            f"<style>{css}</style>" + body, root,
-            SP.topbar(root, [("Home", f"{root}index.html"), (m, f"{SP.safe(m)}.html"), (ph, f"{SP.safe(m)}_phase{p}.html"),
-                             ("summary", None)], m, nav, "psummary", p),
-            SP.tabs(root, m, nav, p, {}), script, reviews=camp is not None)
-    return dict(module=m, acm=acm, steps=[(k, bool(fs)) for k, _, _, fs, _ in steps], basic=basic, text=text, stems=stems)
+    return dict(module=m, acm=acm, steps=[(k, bool(fs)) for k, _, _, fs, _ in steps], step_rows=steps, basic=basic,
+                text=text, stems=stems, file=tname + ".txt")
 
 
 def write_campaign(out, p, mods_info, camp):
@@ -426,9 +319,9 @@ def write_campaign(out, p, mods_info, camp):
     steps = STEPS.get(p, [])
     head = "".join(f"<th title='{SP.esc(label)}'>{i + 1}</th>" for i, (k, label, _, _) in enumerate(steps))
     rows = "".join(
-        f"<tr><td><a href='../modules/{SP.safe(x['module'])}_phase{p}_summary.html'>{SP.esc(x['module'])}</a> "
+        f"<tr><td><a href='../modules/{SP.safe(x['module'])}_phase{p}.html'>{SP.esc(x['module'])}</a> "
         f"<span class='muted small'>ACM {SP.esc(x['acm'])}</span></td>"
-        + "".join(f"<td class='c' data-m='{SP.esc(x['module'])}' data-k='{k}'>{'●' if has else '<span class=muted>·</span>'}</td>"
+        + "".join(f"<td class='c' data-m='{SP.esc(x['module'])}' data-k='{k}'><a href='../modules/{SP.safe(x['module'])}_phase{p}.html#st_{k}'>{'●' if has else '·'}</a></td>"
                   for k, has in x["steps"]) + "</tr>" for x in mods_info)
     legend = "".join(f"<div class='small'><b>{i + 1}</b> {SP.esc(label)}</div>" for i, (k, label, _, _) in enumerate(steps))
     btabs = "".join(f"<a class='btn{' on' if q == p else ''}' href='phase{q}_summary.html'>{SP.esc(SP.PHASES[q].split(' · ')[0])}</a>"
@@ -442,7 +335,7 @@ def write_campaign(out, p, mods_info, camp):
                            for x in mods_info for b in x.get("basic") or [] for r in b["rows"]) + "</table></div>")
     body = (f"<h1>{SP.esc(SP.PHASES[p])}: every module</h1><div class='btns'>{btabs}</div>"
             f"<div class='small muted'>● the step has data · the colour: green = checked Normal: YES, red = NO (from the "
-            f"checks on each module's summary page). Click a module for its checklist; the text summaries (with every "
+            f"checks on each module's phase page). Click a module or a dot for that step; the text summaries (with every "
             f"comment) are in <code>summaries/phase{p}/</code>.</div>"
             f"<div class='tw'><table id='tb'><tr><th>module</th>{head}</tr>{rows}</table></div>{legend}{basic}")
     css = "td.c{text-align:center}td.yes{background:var(--passbg);color:var(--pass)}td.no{background:var(--failbg);color:var(--fail)}.btn.on{background:var(--accent);color:#fff}"
@@ -465,7 +358,7 @@ def export(out, phase=None, log=print):
         info = json.load(open(jf))
         if phase not in (None, "other") and info["phase"] != phase:
             continue
-        if not os.path.isfile(os.path.join(out, "modules", f"{SP.safe(info['module'])}_phase{info['phase']}_summary.html")):
+        if not os.path.isfile(os.path.join(out, "modules", f"{SP.safe(info['module'])}_phase{info['phase']}.html")):
             continue                                     # a module no longer in the campaign
         d = os.path.dirname(jf)
         with open(os.path.join(d, info["name"] + ".txt"), "w") as fh:

@@ -182,7 +182,7 @@ run_CICERO day1_retest.txt --phase 1 --dataset retest --campaign ~/comm/LSM2026 
   - Phase 2 adds `--dc-series --scan time`;
   - Phase 3 adds `--scan auto --tracks`.
   Options you type win.
-- **Phase summaries:** `modules/<m>_phase<N>_summary.html`, the steps of the commissioning plan with their data,
+- **The phase page is the checklist:** one row per step of the commissioning plan with their data,
   results and a Normal? YES / NO check with comments; Phase 1 adds the basic-test numbers. Text in
   `summaries/phase<N>/` after every run (with every comment); `--export-summary` adds the PDF.
 - **Without `--campaign`, a run stands alone:** a fresh folder with only its inputs.
@@ -197,8 +197,7 @@ The comment panel stays on the right while the page scrolls (fold it with **fold
 | page | what it shows |
 |---|---|
 | module **Summary** (`modules/<m>.html`) | each extension's best dark-current rate, noise, gain, CTI, serial-register charge (and the PSD σ of its traces), the reasons of its verdict; the phases with data; trends; reviews; the full reports |
-| **Phase N** (`modules/<m>_phase<N>.html`) | the phase's datasets (images of one setting taken in one go, labelled by time and parameters): dark current by extension (clusters removed filled, all pixels open), the basic-test numbers (Phase 1), the dark charge along the serial register, pixel-charge histograms overlaid, a table, the fits; datasets compared in three units; **Traces and noise spectra** of the phase; composites and defect maps (the 2×2 plots with all extensions); the phase's plots, additional analyses and reports |
-| **Phase N summary** (`modules/<m>_phase<N>_summary.html`) | the checklist of the plan: each step's data, results, plots (drop-down), links, Normal? YES / NO and comments |
+| **Phase N** (`modules/<m>_phase<N>.html`) | the steps of the commissioning plan, one row each with its data, key number and check (YES / NO); click a step to unfold its datasets (dark current by extension, histograms, table, fits, dark charge along the serial register), plots, links (image pages, interactive traces, topic tabs) and the check with comments; **More in this phase**: data that fits no step, the datasets compared, the full reports; **Export summary** |
 | **Dark current** (`_dc`) | every image's extensions side by side, units per binned pixel / per unbinned pixel / rate, the spread between extensions, trends, every fit, the series report |
 | **Clusters & gain** (`_clusters`) | gain and events per image, the cluster zoom-ins, g(n), the Fe-55 composites, widths vs energy, histograms |
 | **Noise** (`_noise`) | read noise and baseline per image, **Traces and noise spectra**, the crosstalk matrix, correlated noise, skip variance, illumination |
