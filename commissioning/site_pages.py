@@ -817,6 +817,60 @@ function card(d){const mm=d.means,anyR=EX.some(e=>mm[e]&&mm[e].resolved);if(!any
 """
 
 
+def _dec(e):
+    """an array written by packet_report.enc"""
+    import base64 as b64
+    import gzip as gz
+    raw = gz.decompress(b64.b64decode(e["b64"]))
+    if e["dtype"] == "i4d":
+        return np.cumsum(np.frombuffer(raw, "<i4").astype(np.int64))
+    return np.frombuffer(raw, {"u1": np.uint8, "f4": "<f4", "f8": "<f8"}[e["dtype"]])
+
+
+def trace_stills(camp, prows, nbin=700, t_us=2500.0):
+    """small arrays of each extension's trace and PSD trace for the PDF: {ext: dict(trace=dict(t, mn, mx, rd, ru, file),
+    psd=dict(f, a, sigma, sigma_cds, file))} - the trace: min / max of the first 2.5 ms per bin and the mean of its
+    pedestal (RD) and signal (RU) samples; the PSD: the averaged spectrum, log-binned"""
+    import packet_report as PR
+    out = {}
+    if camp is None:
+        return out
+    for r in prows or []:
+        for f_ in sorted({x[0] for x in ((r.get("history") or {}).get("rows") or [])}):
+            n = os.path.basename(f_)
+            if not n.startswith(("trace_", "psd_")):
+                continue
+            for it in camp.load_record("packet", n) or []:
+                res = it.get("res") or {}
+                if "values" not in res or not it.get("ext"):
+                    continue
+                e = f"EXT{it['ext']}"
+                try:
+                    v = _dec(res["values"]).astype(float)
+                    if n.startswith("psd_"):
+                        fq, am = PR.logbin(_dec(res["wf"]).astype(float), _dec(res["wa"]).astype(float), 300)
+                        out.setdefault(e, {})["psd"] = dict(f=[round(float(x), 1) for x in fq], a=[float(f"{x:.4g}") for x in am],
+                                                            sigma=res.get("sigma_adu"), sigma_cds=res.get("sigma_cds"), file=n)
+                    else:
+                        k = min(len(v), int(t_us / res["dt_us"]))
+                        rd, ru = _dec(res["rd"])[:k].astype(bool), _dec(res["ru"])[:k].astype(bool)
+                        idx = np.minimum((np.arange(k) * nbin) // max(k, 1), nbin - 1)
+                        mn = np.full(nbin, np.inf)
+                        mx = np.full(nbin, -np.inf)
+                        np.minimum.at(mn, idx, v[:k])
+                        np.maximum.at(mx, idx, v[:k])
+
+                        def mean_of(mask):
+                            c = np.bincount(idx[mask], minlength=nbin)
+                            sm = np.bincount(idx[mask], v[:k][mask], minlength=nbin)
+                            return [round(float(a / b), 1) if b else None for a, b in zip(sm, c)]
+                        out.setdefault(e, {})["trace"] = dict(t=round(k * res["dt_us"], 1), mn=[float(x) for x in mn],
+                                                              mx=[float(x) for x in mx], rd=mean_of(rd), ru=mean_of(ru), file=n)
+                except Exception:                    # an old or damaged record: that plot is left out of the PDF
+                    continue
+    return out
+
+
 def write_phase(out, m, p, dss, rows, nav, camp=None, info=None):
     root = "../"
     counts = {}
@@ -966,7 +1020,9 @@ def write_phase(out, m, p, dss, rows, nav, camp=None, info=None):
            "#printdoc h3{font-size:1.05em;margin:.6em 0 .2em}.pp{break-before:page}.pp.first{break-before:auto}"
            ".quad{display:grid;grid-template-columns:1fr 1fr;gap:6pt}.quad svg{width:100%;height:auto;border:1px solid #bbb;border-radius:4px;background:#fff}"
            ".nz{margin:.4em 0}.hdr{font-family:monospace;font-size:.66em;column-count:4;column-gap:1em;line-height:1.25;overflow-wrap:anywhere}.hdr div{break-inside:avoid}"
-           ".hdr.big{column-count:3}.hdr.bigger{column-count:2}.cm{margin:.25em 0;break-inside:avoid}.cm .w{color:#555;font-size:.85em}.ckl td{border:none;padding:1px 10px 1px 0;font-size:1em;white-space:normal}}")
+           ".imgq figure{margin:0}.imgq img.wide{height:1.5in;object-fit:fill}.imgq .w{color:#666;font-size:.85em}.imgq img{width:100%;max-height:3.2in;object-fit:contain;border:1px solid #bbb;background:#000;image-rendering:pixelated}"
+           ".imgq .noimg{height:1.2in;border:1px solid #bbb;display:flex;align-items:center;justify-content:center;color:#666}"
+           ".hdr .w{color:#666}.hdr.big{column-count:3}.hdr.bigger{column-count:2}.cm{margin:.25em 0;break-inside:avoid}.cm .w{color:#555;font-size:.85em}.ckl td{border:none;padding:1px 10px 1px 0;font-size:1em;white-space:normal}}")
     def hdr(meta):
         return [[k, str(v)] for k, v in (meta or {}).items() if isinstance(v, (str, int, float, bool)) and len(str(v)) <= 70
                 and k not in ("COMMENT", "HISTORY", "")]
@@ -974,6 +1030,9 @@ def write_phase(out, m, p, dss, rows, nav, camp=None, info=None):
     for d in dss:                                     # the report: the latest image of each dataset
         im = d["images"][-1]
         rep.append(dict(stem=im["stem"], label=d["label"], header=hdr(im.get("meta")),
+                        wide=(im["params"].get("ncol") or 1) / max(im["params"].get("nrow") or 1, 1) > 6,
+                        imgs={e: f"../image/data/{im['stem']}_{e}.png" for e in EXTS
+                              if os.path.isfile(os.path.join(out, "image", "data", f"{im['stem']}_{e}.png"))},
                         exts={e: {k: x.get(k) for k in ("dc_m", "dc_m_err", "noise", "gain", "resolved", "hist")}
                               for e, x in im["exts"].items() if "gain" in x}))
     noise = []
@@ -988,7 +1047,7 @@ def write_phase(out, m, p, dss, rows, nav, camp=None, info=None):
             noise.append(f"{d['label']}: noise " + " · ".join(xs))
     sd = dict(m=m, p=p, stems=(info or {}).get("stems") or stems, text=(info or {}).get("text") or "",
               file=(info or {}).get("file") or "", keys=[x[0] for x in steps], labels=[x[1] for x in steps],
-              title=f"{m} · {PHASES[p]}", rep=rep, noise=noise, cid=_campaign_id(camp) if camp is not None else "")
+              title=f"{m} · {PHASES[p]}", rep=rep, noise=noise, stills=trace_stills(camp, prows), cid=_campaign_id(camp) if camp is not None else "")
     script = r"""__CARDJS__
 function draw(){if(!DS.length)return;
  document.querySelectorAll(".dsin").forEach(el=>{const ids=el.dataset.ds.split(",");el.innerHTML=DS.filter(d=>ids.includes(d.id)).map(card).join("");});
@@ -1025,22 +1084,51 @@ function quad(e,x,k){k=k||1;const W=400,H=Math.round(240*Math.min(k,1.35)),L=Mat
  let s=`<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" font-family="Helvetica,Arial,sans-serif"><text x="${L}" y="${17*k}" font-size="${14*k}" font-weight="700">${e}</text>`;
  const sh=t=>s.replace(`viewBox="0 0 ${W} ${H}"`,`viewBox="0 0 ${W} ${Math.round(110*k)}"`)+t;   // no histogram: a short panel
  if(!x)return sh(`<text x="${W/2}" y="${60*k}" font-size="${13*k}" text-anchor="middle" fill="#666">not processed</text></svg>`);
- if(!x.resolved||!h||!h["counts_"+tag]){return sh(`<text x="${W/2}" y="${50*k}" font-size="${13*k}" text-anchor="middle" fill="#444">electron peaks not resolved</text><text x="${W/2}" y="${74*k}" font-size="${13*k}" text-anchor="middle">noise σ = ${f(x.noise)} e-${x.gain?` (${f(x.noise*x.gain)} ADU)`:""}</text></svg>`);}
+ if(!h||!h["counts_"+tag]){return sh(`<text x="${W/2}" y="${50*k}" font-size="${13*k}" text-anchor="middle" fill="#444">electron peaks not resolved</text><text x="${W/2}" y="${74*k}" font-size="${13*k}" text-anchor="middle">noise σ = ${f(x.noise)} e-${x.gain?` (${f(x.noise*x.gain)} ADU)`:""}</text></svg>`);}
  const y=h["counts_"+tag],mo=h["model_"+tag]||[],n=y.length,x0=h.x0,bw=h.bin,xmax=x0+bw*n;let ymax=1;y.forEach(v=>{if(v>ymax)ymax=v;});
  const X=u=>L+(u-x0)/(xmax-x0)*(W-L-R),lo=0.5,Y=v=>H-B-(Math.log10(Math.max(v,lo))-Math.log10(lo))/(Math.log10(ymax*3)-Math.log10(lo))*(H-T-B);
- for(let j=0;j<=Math.floor(xmax);j++)s+=`<line x1="${X(j)}" x2="${X(j)}" y1="${T}" y2="${H-B}" stroke="#e3e3e3"/><text x="${X(j)}" y="${H-B+14*k}" font-size="${11*k}" text-anchor="middle">${j}</text>`;
+ const stp=nice((xmax-x0)/2).ticks[1]||1;for(let j=Math.ceil(x0/stp)*stp;j<=xmax;j+=stp){const jj=+j.toPrecision(6);s+=`<line x1="${X(jj)}" x2="${X(jj)}" y1="${T}" y2="${H-B}" stroke="#e3e3e3"/><text x="${X(jj)}" y="${H-B+14*k}" font-size="${11*k}" text-anchor="middle">${jj}</text>`;}
  for(let j=0;10**j<=ymax*3;j++)s+=`<line x1="${L}" x2="${W-R}" y1="${Y(10**j)}" y2="${Y(10**j)}" stroke="#eee"/><text x="${L-4}" y="${Y(10**j)+4*k}" font-size="${10*k}" text-anchor="end">${10**j>=1000?"1e"+j:10**j}</text>`;
  let pth="";y.forEach((v,i)=>{pth+=(i?"L":"M")+X(x0+i*bw)+" "+Y(v)+"L"+X(x0+(i+1)*bw)+" "+Y(v);});
  s+=`<rect x="${L}" y="${T}" width="${W-L-R}" height="${H-T-B}" fill="none" stroke="#000"/><path d="${pth}" fill="none" stroke="#000" stroke-width="1"/>`;
  if(mo.length){let pm="";mo.forEach((v,i)=>{pm+=(i?"L":"M")+X(x0+(i+.5)*bw)+" "+Y(v);});s+=`<path d="${pm}" fill="none" stroke="#0b1f8f" stroke-width="2"/>`;}
  s+=`<text x="${(L+W-R)/2}" y="${H-6}" font-size="${11*k}" text-anchor="middle">pixel charge [e-]</text><text transform="translate(13 ${(T+H-B)/2}) rotate(-90)" font-size="${11*k}" text-anchor="middle">pixels per bin</text>`;
- const lam=x.dc_m!=null?`λ = ${f(x.dc_m,3)}${x.dc_m_err!=null?" ± "+f(x.dc_m_err,2):""} e-/pix`:"";
- return s+`<text x="${W-R-6}" y="${T+16*k}" font-size="${12*k}" text-anchor="end">${lam}</text><text x="${W-R-6}" y="${T+32*k}" font-size="${12*k}" text-anchor="end">σ = ${f(x.noise)} e-</text><text x="${W-R-6}" y="${T+48*k}" font-size="${11*k}" text-anchor="end" fill="#555">gain ${f(x.gain,4)} ADU/e-</text></svg>`;}
+ const lam=x.resolved&&x.dc_m!=null?`λ = ${f(x.dc_m,3)}${x.dc_m_err!=null?" ± "+f(x.dc_m_err,2):""} e-/pix`:"one peak resolved: no dark current";
+ return s+`<text x="${W-R-6}" y="${T+16*k}" font-size="${12*k}" text-anchor="end">${lam}</text><text x="${W-R-6}" y="${T+32*k}" font-size="${12*k}" text-anchor="end">σ = ${f(x.noise)} e-${!x.resolved&&x.gain?` (${f(x.noise*x.gain)} ADU)`:""}</text><text x="${W-R-6}" y="${T+48*k}" font-size="${11*k}" text-anchor="end" fill="#555">gain ${f(x.gain,4)} ADU/e-</text></svg>`;}
+function frame(e,k,H){const W=400,L=Math.round(58*k),R=10,T=Math.round(26*k),B=Math.round(38*k);return {W,H,L,R,T,B,s:`<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" font-family="Helvetica,Arial,sans-serif"><text x="${L}" y="${17*k}" font-size="${14*k}" font-weight="700">${e}</text>`};}
+function quadTrace(e,d,k){k=k||1;const F=frame(e,k,Math.round(240*Math.min(k,1.35))),{W,H,L,R,T,B}=F;let s=F.s;
+ if(!d)return s+`<text x="${W/2}" y="${H/2}" font-size="${13*k}" text-anchor="middle" fill="#666">no trace</text></svg>`;
+ const n=d.mn.length,lo=Math.min(...d.mn.filter(isFinite)),hi=Math.max(...d.mx.filter(isFinite)),X=i=>L+i/n*(W-L-R),Y=v=>H-B-(v-lo)/((hi-lo)||1)*(H-T-B);
+ let up="",dn="";d.mx.forEach((v,i)=>{if(isFinite(v))up+=(up?"L":"M")+X(i)+" "+Y(v);});for(let i=n-1;i>=0;i--)if(isFinite(d.mn[i]))up+="L"+X(i)+" "+Y(d.mn[i]);
+ s+=`<rect x="${L}" y="${T}" width="${W-L-R}" height="${H-T-B}" fill="none" stroke="#000"/><path d="${up}Z" fill="#9a9a9a" stroke="#777" stroke-width=".5"/>`;
+ for(const [arr,c] of [[d.rd,"#cd853f"],[d.ru,"#228b22"]])arr.forEach((v,i)=>{if(v!=null)s+=`<circle cx="${X(i)}" cy="${Y(v)}" r="${1.4*k}" fill="${c}"/>`;});
+ const nk=nice(d.t/1.0);for(const t of nk.ticks)if(t<=d.t)s+=`<text x="${L+t/d.t*(W-L-R)}" y="${H-B+14*k}" font-size="${11*k}" text-anchor="middle">${t}</text>`;
+ for(const v of [lo,(lo+hi)/2,hi])s+=`<text x="${L-4}" y="${Y(v)+4*k}" font-size="${10*k}" text-anchor="end">${Math.round(v)}</text>`;
+ return s+`<text x="${(L+W-R)/2}" y="${H-6}" font-size="${11*k}" text-anchor="middle">time [µs] (first ${Math.round(d.t)} µs)</text><text transform="translate(13 ${(T+H-B)/2}) rotate(-90)" font-size="${11*k}" text-anchor="middle">ADC value [ADU]</text>`
+  +`<text x="${W-R-6}" y="${T+14*k}" font-size="${10*k}" text-anchor="end"><tspan fill="#cd853f">● pedestal (RD)</tspan> <tspan fill="#228b22">● signal (RU)</tspan></text></svg>`;}
+function quadPsd(e,d,k){k=k||1;const F=frame(e,k,Math.round(240*Math.min(k,1.35))),{W,H,L,R,T,B}=F;let s=F.s;
+ if(!d)return s+`<text x="${W/2}" y="${H/2}" font-size="${13*k}" text-anchor="middle" fill="#666">no PSD trace</text></svg>`;
+ const fa=d.f.map((f_,i)=>[f_,d.a[i]]).filter(q=>q[0]>0&&q[1]>0),lf0=Math.log10(fa[0][0]),lf1=Math.log10(fa[fa.length-1][0]),la=fa.map(q=>Math.log10(q[1])),a0=Math.floor(Math.min(...la)),a1=Math.ceil(Math.max(...la));
+ const X=f_=>L+(Math.log10(f_)-lf0)/(lf1-lf0)*(W-L-R),Y=a=>H-B-(Math.log10(a)-a0)/((a1-a0)||1)*(H-T-B);
+ for(let j=Math.ceil(lf0);j<=lf1;j++)s+=`<line x1="${X(10**j)}" x2="${X(10**j)}" y1="${T}" y2="${H-B}" stroke="#e3e3e3"/><text x="${X(10**j)}" y="${H-B+14*k}" font-size="${11*k}" text-anchor="middle">1e${j}</text>`;
+ for(let j=a0;j<=a1;j++)s+=`<line x1="${L}" x2="${W-R}" y1="${Y(10**j)}" y2="${Y(10**j)}" stroke="#eee"/><text x="${L-4}" y="${Y(10**j)+4*k}" font-size="${10*k}" text-anchor="end">1e${j}</text>`;
+ s+=`<rect x="${L}" y="${T}" width="${W-L-R}" height="${H-T-B}" fill="none" stroke="#000"/><path d="${fa.map((q,i)=>(i?"L":"M")+X(q[0])+" "+Y(q[1])).join("")}" fill="none" stroke="#1f5fbf" stroke-width="1.3"/>`;
+ return s+`<text x="${(L+W-R)/2}" y="${H-6}" font-size="${11*k}" text-anchor="middle">frequency [Hz]</text><text transform="translate(13 ${(T+H-B)/2}) rotate(-90)" font-size="${11*k}" text-anchor="middle">ADU / √Hz</text>`
+  +`<text x="${W-R-6}" y="${T+16*k}" font-size="${12*k}" text-anchor="end">σ = ${f(d.sigma)} ADU</text><text x="${W-R-6}" y="${T+32*k}" font-size="${12*k}" text-anchor="end">σ CDS = ${f(d.sigma_cds)} ADU</text></svg>`;}
 function buildPdf(){const ts=+getComputedStyle(document.documentElement).getPropertyValue("--ts")||1;const rs=mine();
- let s=`<h1>${esc(SD.title)}</h1><div>made ${new Date().toISOString().slice(0,16).replace("T"," ")} · clusters removed; λ: dark current, σ: noise</div>`,first=true;
+ const SKIP=new Set(["CHECKSUM","DATASUM","BINNAME"]),ref=SD.rep.length?SD.rep[0]:null,refh=new Map((ref?ref.header:[]).map(([k,v])=>[k,v]));
+ const hcls=`hdr${ts>1.4?" bigger":ts>1.05?" big":""}`;
+ let s=`<h1>${esc(SD.title)}</h1><div>made ${new Date().toISOString().slice(0,16).replace("T"," ")} · clusters removed; λ: dark current, σ: noise</div>`
+  +(ref?`<h3>Main header (from ${esc(ref.stem)}; each image below lists only what differs)</h3><div class="${hcls}">${ref.header.filter(([k])=>!SKIP.has(k)).map(([k,v])=>`<div><b>${esc(k)}</b> = ${esc(v)}</div>`).join("")}</div>`:""),first=false;
+ const diff=r=>{const h=new Map(r.header.map(([k,v])=>[k,v]));const d=r.header.filter(([k,v])=>!SKIP.has(k)&&refh.get(k)!==v).map(([k,v])=>[k,v,refh.has(k)?refh.get(k):null]);
+  for(const [k] of refh)if(!SKIP.has(k)&&!h.has(k))d.push([k,null,refh.get(k)]);return d;};
  for(const r of SD.rep){s+=`<section class="pp${first?" first":""}"><h2>${esc(r.label)}</h2><div class="quad">${EX.map(e=>quad(e,r.exts[e],ts)).join("")}</div>`
   +`<div class="nz"><b>Noise:</b> ${EX.filter(e=>r.exts[e]).map(e=>`${e} ${f(r.exts[e].noise)} e-`).join(" · ")}</div>`
-  +`<h3>Image header: ${esc(r.stem)}</h3><div class="hdr${ts>1.4?" bigger":ts>1.05?" big":""}">${r.header.map(([k,v])=>`<div><b>${esc(k)}</b> = ${esc(v)}</div>`).join("")}</div></section>`;first=false;}
+  +(Object.keys(r.imgs||{}).length?`</section><section class="pp"><h2>${esc(r.label)}: the image</h2><div class="quad imgq">${EX.map(e=>r.imgs[e]?`<figure><figcaption><b>${e}</b>${r.wide?' <span class="w">(rows stretched to be seen)</span>':""}</figcaption><img src="${esc(r.imgs[e])}"${r.wide?' class="wide"':""}></figure>`:`<figure><figcaption><b>${e}</b></figcaption><div class="noimg">not processed</div></figure>`).join("")}</div>`:"")
+  +(()=>{const d=diff(r);return `<h3>${esc(r.stem)}: header values that differ from the main header</h3>`+(r===ref?`<div>this image is the main header</div>`:d.length?`<div class="${hcls}">${d.map(([k,v,o])=>`<div><b>${esc(k)}</b> = ${v==null?"(missing)":esc(v)} <span class="w">(main: ${o==null?"–":esc(o)})</span></div>`).join("")}</div>`:`<div>none: the same as the main header</div>`);})()+`</section>`;first=false;}
+ const SX=SD.stills||{};
+ if(EX.some(e=>SX[e]&&SX[e].trace)){s+=`<section class="pp${first?" first":""}"><h2>Traces</h2><div class="quad">${EX.map(e=>quadTrace(e,(SX[e]||{}).trace,ts)).join("")}</div><div class="nz">${EX.filter(e=>SX[e]&&SX[e].trace).map(e=>`${e}: ${esc(SX[e].trace.file)}`).join(" · ")}</div></section>`;first=false;}
+ if(EX.some(e=>SX[e]&&SX[e].psd)){s+=`<section class="pp${first?" first":""}"><h2>PSD</h2><div class="quad">${EX.map(e=>quadPsd(e,(SX[e]||{}).psd,ts)).join("")}</div><div class="nz">${EX.filter(e=>SX[e]&&SX[e].psd).map(e=>`${e}: ${esc(SX[e].psd.file)}`).join(" · ")}</div></section>`;first=false;}
  if(SD.noise.length)s+=`<section class="pp${first?" first":""}"><h2>Noise</h2>${SD.noise.map(l=>`<div class="cm">${esc(l)}</div>`).join("")}</section>`;
  const st=k=>{const q=rs.filter(r=>(r.target||{}).page==="summary"&&(r.target||{}).tab===k&&["approved","concern","rejected"].includes(r.status));return q.length?(q[q.length-1].status==="approved"?"YES":"NO"):"not checked";};
  s+=`<section class="pp"><h2>Checks and comments</h2><table class="ckl">${SD.keys.map((k,i)=>`<tr><td>${i+1}. ${esc(SD.labels[i])}</td><td><b>${st(k)}</b></td></tr>`).join("")}</table><h3>Comments</h3>`

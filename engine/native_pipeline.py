@@ -1503,23 +1503,28 @@ def sr_profile(ps, fm, mf, gain, h0, n_bins=12, max_noise_e=0.35):
 
 def dc_histograms(ps, active, fit, gain, mrec, hi_e=5.5, max_bins=400):
     """the pixel-charge histograms of both dark-current fits in electrons, for the DC-fits page (extensions overlaid):
-    dict(x0, bin, n_unmasked, n_masked, counts_unmasked, counts_masked, model_unmasked, model_masked) - counts per bin
-    from -0.5 e- to hi_e, the fitted models at the bin centres (all peaks up to hi_e), bin = noise / 4 (>= 0.01 e-)."""
+    dict(x0, bin, single, n_unmasked, n_masked, counts_unmasked, counts_masked, model_unmasked, model_masked) - counts
+    per bin from -0.5 e- to hi_e, the fitted models at the bin centres (all peaks up to hi_e), bin = noise / 4 (>= 0.01
+    e-); with only the zero peak (single: a 1-peak fit, or noise > 0.5 e-) from -6 to +6 noise around the zero peak,
+    bin = noise / 8, and the fitted Gaussian."""
     try:
         s = fit["settings"]
-        b = max(round(fit["sigma"][0] / gain / 4, 3), 0.01)
-        nb = min(int((hi_e + 0.5) / b), max_bins)
-        b = (hi_e + 0.5) / nb
-        edges = -0.5 + b * np.arange(nb + 1)
-        c_adu = (edges[:-1] + b / 2) * gain
-        out = dict(x0=-0.5, bin=b)
+        se = fit["sigma"][0] / gain
+        single = s["n_peaks"] == 1 or se > 0.5           # only the zero peak (e.g. 1 skip): +-6 sigma around it
+        lo, hi_e = (-6 * se, 6 * se) if single else (-0.5, hi_e)
+        b = max(round(se / (8 if single else 4), 3), 0.01)
+        nb = min(int((hi_e - lo) / b), max_bins)
+        b = (hi_e - lo) / nb
+        edges = lo + b * np.arange(nb + 1)
+        c_adu = (edges[:-1] + b / 2) * gain + (fit["mu"][0] if single else 0)
+        out = dict(x0=lo, bin=b, single=single)
         for tag, f_, m in (("unmasked", fit, fit_mask(ps.shape, active, s)), ("masked", mrec.get("_fit"), mrec.get("_mask"))):
             if f_ is None or m is None:
                 continue
-            x = ps[m] / gain
+            x = (ps[m] - (f_["mu"][0] if single else 0)) / gain
             y, _ = np.histogram(x, edges)
             p = [f_[k][0] for k in FIT_PARAMS]
-            npk = max(s["n_peaks"], int(np.ceil(hi_e)) + 2)
+            npk = s["n_peaks"] if single else max(s["n_peaks"], int(np.ceil(hi_e)) + 2)
             fit_bin = (s["x_max"] - s["x_min"]) / max(f_["n_bins"], 1)
             model = comb_model(c_adu, p, npk) * (b * gain / fit_bin)
             out[f"n_{tag}"] = int(m.sum())
