@@ -363,12 +363,44 @@ def export(out, phase=None, log=print):
         d = os.path.dirname(jf)
         with open(os.path.join(d, info["name"] + ".txt"), "w") as fh:
             fh.write(fill_text(info["text"], rs, info["module"], info["phase"], info["stems"]))
-        pdf = export_pdf(out, info, info["phase"], info["inputs"], log=log)
+        pdf = page_pdf(out, info, log) or export_pdf(out, info, info["phase"], info["inputs"], log=log)
         lines.append(f"  {os.path.relpath(pdf, out)} (+ .txt)")
     return [f"phase summaries (--export-summary): {len(lines)} module summaries"] + (lines or ["  none: run CICERO on data first"])
 
 
-# ---- the PDF (run_CICERO --export-summary) -------------------------------------------------------------------------
+def _browser():
+    """a Chrome / Chromium / Edge that can print a page to PDF headless, or None"""
+    import shutil
+    for c in ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium",
+              "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"):
+        if os.path.isfile(c):
+            return c
+    for c in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge"):
+        if shutil.which(c):
+            return shutil.which(c)
+    return None
+
+
+def page_pdf(out, info, log=print, text_size=None):
+    """the report of the phase page's Export PDF button (per dataset the four extensions' fits, the noise, the image
+    header; the phase's noise; the checks and comments), printed headless; None without a browser"""
+    import subprocess
+    b = _browser()
+    if not b:
+        return None
+    pg = os.path.join(out, "modules", f"{SP.safe(info['module'])}_phase{info['phase']}.html")
+    pdf = os.path.join(out, "summaries", f"phase{info['phase']}", info["name"] + ".pdf")
+    url = "file://" + os.path.abspath(pg) + "?print" + (f"&ts={text_size}" if text_size else "")
+    try:
+        subprocess.run([b, "--headless=new", "--disable-gpu", f"--print-to-pdf={pdf}", "--no-pdf-header-footer",
+                        "--virtual-time-budget=8000", url], capture_output=True, timeout=180)
+    except (OSError, subprocess.SubprocessError) as e:
+        log(f"  {os.path.basename(pg)}: not printed ({e}); the PDF is made without the browser")
+        return None
+    return pdf if os.path.isfile(pdf) else None
+
+
+# ---- the PDF without a browser (run_CICERO --export-summary) -------------------------------------------------------------------------
 def export_pdf(out, info, p, inputs, log=print):
     """summaries/phase<p>/Summary_<ACM>_<module>_phase<p>.pdf: the summary text (with the comments), then the plots: the
     dark-current fits of each image, the trace and PSD of each extension, the composites and defect maps"""

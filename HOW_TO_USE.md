@@ -309,9 +309,9 @@ with resolved peaks closest to 500 skips, and that image's calibration and resol
 shows which steps have data and which are checked for every module.
 
 Every run writes `summaries/phase<N>/Summary_<ACM>_<module>_phase<N>.txt` in the layout of the basic-test summary,
-with the checks and every comment of the phase (also those on the phase, image and trace pages). **Export PDF** (the summary text with the checks and every comment, then every step unfolded with its plots; the browser's Save as PDF) and **Export summary** (.txt)
+with the checks and every comment of the phase (also those on the phase, image and trace pages). **Export PDF** (for each dataset one page: the four extensions' pixel-charge fits on separate axes with the dark current λ and noise σ, the noise, the image's header; then the phase's noise, and the checks and every comment; the browser's Save as PDF; the text size follows **A− / A+** at the top right of every page) and **Export summary** (.txt)
 on the page downloads the text with the comments added since; `run_CICERO --campaign DIR --export-summary [--phase N]`
-writes it again and adds a PDF (the text, the fits, the defect maps, the traces and spectra).
+writes it again and adds the same PDF (printed with Chrome / Chromium when one is installed; otherwise a plainer PDF of the text and the fits).
 
 ### Commissioning studies
 

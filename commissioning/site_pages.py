@@ -126,7 +126,7 @@ def image_entry(rec, mods_of, camp):
                        hist=c.get("dc_hist") if "error" not in (c.get("dc_hist") or {"error": 1}) else None,
                        sr=c.get("sr_profile") if (c.get("sr_profile") or {}).get("x") else None)
     label_t = t0.strftime("%d %b %Y %H:%M") if t0 else "time unknown"
-    return dict(stem=rec["stem"], path=rec.get("path"), acm=acm, module=mods_of(acm), time=str(m.get("DATEINI") or ""), t=t0, t_end=t1,
+    return dict(stem=rec["stem"], path=rec.get("path"), acm=acm, module=mods_of(acm), meta=m, time=str(m.get("DATEINI") or ""), t=t0, t_end=t1,
                 label=f"{label_t} · {settings_text(p)}", params=p, phase=rec.get("phase") or "other", dataset_name=ds,
                 exts=exts, viewer=rec.get("viewer") or {}, has_tracks=bool(rec.get("tracks")),
                 tracks=rec.get("tracks") or {}, crosstalk=rec.get("crosstalk"))
@@ -290,6 +290,8 @@ body:not(.rvon) #rvp{top:auto;bottom:12px;width:auto}body:not(.rvon) #rvp .rvs,b
 @media print{#rvp{display:none}}
 .jump{position:sticky;top:41px;z-index:4;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;background:var(--bg);padding:6px 0;margin:6px 0;border-bottom:1px solid var(--line);font-size:13px}
 .jump a.jb{border:1px solid var(--accent);border-radius:8px;padding:1px 9px}h2[id],div[id]{scroll-margin-top:90px}
+.tsz button{font:inherit;font-size:12px;border:1px solid var(--line);background:var(--bg);color:var(--fg);border-radius:6px;padding:0 6px;margin-left:2px}
+#printdoc{display:none}
 .thumbs{display:flex;flex-wrap:wrap;gap:6px}.thumbs a{display:block;width:calc(25% - 6px);min-width:220px}.thumbs img{width:100%;min-width:0;margin:0}.thumbs .cap{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 """
 
@@ -371,7 +373,12 @@ function panelInit(){const p=document.getElementById("rvp");if(!p)return;let on=
  const sec=()=>{let cur="";for(const h of document.querySelectorAll("main h2, main details>summary, main .sth>b")){if(h.closest("#rvp")||/^(Normal\?|files \(|Images \()/.test(h.textContent.trim()))continue;const r=h.getBoundingClientRect();if(r.height&&r.top<window.innerHeight*0.35)cur=h.textContent.trim().replace(/\s+/g," ").slice(0,80);}return cur;};
  window.SWR_SECTION=sec;const upd=()=>{document.getElementById("rvsec").textContent=sec()||"the whole page";};window.addEventListener("scroll",upd,{passive:true});document.addEventListener("toggle",upd,true);upd();}
 // the top bar: module menu / arrows go to the same kind of page of another module; keyboard arrows too
-function navInit(){lightbox();panelInit();const sel=document.getElementById("modsel");if(sel)sel.onchange=()=>{location.href=sel.value;};
+// text size: A- / A+ (remembered; the exported PDF uses it too)
+function textSize(){const S=[0.9,1,1.15,1.3,1.5,1.75];let i=1;try{i=S.indexOf(+localStorage.getItem("cicero:ts"));if(i<0)i=1;}catch(e){}
+ const u=+new URLSearchParams(location.search).get("ts");if(S.includes(u))i=S.indexOf(u);   // page.html?ts=1.5
+ const set=k=>{i=Math.min(S.length-1,Math.max(0,k));document.documentElement.style.setProperty("--ts",S[i]);const mn=document.querySelector("main"),rp=document.getElementById("rvp");if(mn)mn.style.zoom=S[i];if(rp)rp.style.zoom=Math.min(S[i],1.15);try{localStorage.setItem("cicero:ts",S[i]);}catch(e){}};
+ const a=document.getElementById("tsm"),b=document.getElementById("tsp");if(a)a.onclick=()=>set(i-1);if(b)b.onclick=()=>set(i+1);set(i);}
+function navInit(){lightbox();panelInit();textSize();const sel=document.getElementById("modsel");if(sel)sel.onchange=()=>{location.href=sel.value;};
  const isel=document.getElementById("imgsel");if(isel)isel.onchange=()=>{location.href=isel.value;};
  document.addEventListener("keydown",ev=>{if(/INPUT|SELECT|TEXTAREA/.test(ev.target.tagName))return;
   const ids=document.getElementById("imgsel")?["iprev","inext"]:["mprev","mnext"];
@@ -418,7 +425,8 @@ def topbar(root, crumbs, mod=None, nav=None, kind=None, phase=None, image_nav=No
     if image_nav:
         h.append(image_nav)
     h.append(f"<span class='right'><a href='{root}campaign/index.html'>all CCDs</a><a href='{root}campaign/attention.html'>needs "
-             f"attention</a><a href='{root}campaign/phase1_summary.html'>phase summaries</a><a href='{root}summary.txt'>summary.txt</a></span></nav>")
+             f"attention</a><a href='{root}campaign/phase1_summary.html'>phase summaries</a><a href='{root}summary.txt'>summary.txt</a>"
+             f"<span class='tsz' title='text size (also in the exported PDF)'>text <button id='tsm'>A−</button><button id='tsp'>A+</button></span></span></nav>")
     return "".join(h)
 
 
@@ -941,10 +949,10 @@ def write_phase(out, m, p, dss, rows, nav, camp=None, info=None):
                if info and os.path.isfile(os.path.join(out, "summaries", f"phase{p}", info["file"][:-4] + ".pdf")) else "")
             + "<span class='small muted' style='align-self:center'>histograms: <select class='tg'><option value='masked'>clusters "
               "removed</option><option value='unmasked'>all pixels</option></select></span></div>"
-            + "<pre id='printsum' class='printonly'></pre>"
             + (f"<div class='small muted noprint'>The steps of the commissioning plan. Click a step to see its data and plots and to "
                f"check it.</div><div class='steps'>{rows_html}</div>" if steps else "")
             + (f"<h2>More in this phase</h2>{more}" if more else "")
+            + "<div id='printdoc'></div>"
             + review_block(f"Comments: {ph}"))
     css = (".steps{margin-top:8px}.step{border:1px solid var(--line);border-radius:8px;margin:6px 0;background:var(--panel)}"
            ".step>summary{display:flex;gap:10px;align-items:center;padding:8px 12px;color:var(--fg);font-weight:600;list-style:none}"
@@ -952,13 +960,35 @@ def write_phase(out, m, p, dss, rows, nav, camp=None, info=None):
            ".step .sn{color:var(--muted);min-width:18px}.step .sl{flex:0 1 auto}.step .sr1{margin-left:auto;font-weight:400;text-align:right;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}"
            ".step .sb{padding:4px 14px 12px;border-top:1px solid var(--line)}.ckst{font-size:12px;font-weight:700}.ck-yes{color:var(--pass)}"
            ".ck-no{color:var(--fail)}.ck-none{color:var(--muted);font-weight:400}.ckbox{margin-top:10px;padding:8px 10px;border:1px dashed var(--line);border-radius:8px}"
-           ".printonly{display:none}@media print{.top,.tabs,.btns,.swr-form,.swr-x,#rvp,.ckbox .swr-form,select{display:none!important}"
-           ".printonly{display:block;white-space:pre-wrap;font:9px/1.35 monospace;page-break-after:always}main{margin:0!important;max-width:none}"
-           "body{background:#fff;color:#000}.step,.card{background:#fff}.thumbs a,svg.ch,table{break-inside:avoid-page}.noprint{display:none}"
-           ".step>summary{break-after:avoid-page}.step>summary:before{content:''}.tw{overflow:visible}td,th{white-space:normal;font-size:10px}"
-           ".thumbs a{width:calc(50% - 6px)}svg.ch{max-width:100%}}")
+           "@media print{.top,.tabs,#rvp,main>*:not(#printdoc){display:none!important}#printdoc{display:block!important}"
+           "body{background:#fff;color:#000}main{margin:0!important;max-width:none;zoom:1!important;padding:0}"
+           "#printdoc{font-size:calc(10.5pt*var(--ts,1));color:#000}#printdoc h1{font-size:1.6em;margin:0 0 .3em}#printdoc h2{font-size:1.25em;margin:.2em 0 .4em}"
+           "#printdoc h3{font-size:1.05em;margin:.6em 0 .2em}.pp{break-before:page}.pp.first{break-before:auto}"
+           ".quad{display:grid;grid-template-columns:1fr 1fr;gap:6pt}.quad svg{width:100%;height:auto;border:1px solid #bbb;border-radius:4px;background:#fff}"
+           ".nz{margin:.4em 0}.hdr{font-family:monospace;font-size:.66em;column-count:4;column-gap:1em;line-height:1.25;overflow-wrap:anywhere}.hdr div{break-inside:avoid}"
+           ".hdr.big{column-count:3}.hdr.bigger{column-count:2}.cm{margin:.25em 0;break-inside:avoid}.cm .w{color:#555;font-size:.85em}.ckl td{border:none;padding:1px 10px 1px 0;font-size:1em;white-space:normal}}")
+    def hdr(meta):
+        return [[k, str(v)] for k, v in (meta or {}).items() if isinstance(v, (str, int, float, bool)) and len(str(v)) <= 70
+                and k not in ("COMMENT", "HISTORY", "")]
+    rep = []
+    for d in dss:                                     # the report: the latest image of each dataset
+        im = d["images"][-1]
+        rep.append(dict(stem=im["stem"], label=d["label"], header=hdr(im.get("meta")),
+                        exts={e: {k: x.get(k) for k in ("dc_m", "dc_m_err", "noise", "gain", "resolved", "hist")}
+                              for e, x in im["exts"].items() if "gain" in x}))
+    noise = []
+    for r in sorted(prows, key=lambda r: r["ext"]):
+        v = r.get("values") or {}
+        if v.get("psd_traces"):
+            noise.append(f"{r['ext']}: PSD σ {f(v.get('psd_sigma_adu'))} ADU, σ CDS {f(v.get('psd_sigma_cds_adu'))} ADU")
+    for d in dss:
+        xs = [f"{e} {f(x.get('noise'))} e-" + (f" ({f(x['noise'] * x['gain'])} ADU)" if x.get("noise") is not None and x.get("gain") else "")
+              for e, x in mean_exts(d["images"]).items() if x]
+        if xs:
+            noise.append(f"{d['label']}: noise " + " · ".join(xs))
     sd = dict(m=m, p=p, stems=(info or {}).get("stems") or stems, text=(info or {}).get("text") or "",
-              file=(info or {}).get("file") or "", keys=[x[0] for x in steps], cid=_campaign_id(camp) if camp is not None else "")
+              file=(info or {}).get("file") or "", keys=[x[0] for x in steps], labels=[x[1] for x in steps],
+              title=f"{m} · {PHASES[p]}", rep=rep, noise=noise, cid=_campaign_id(camp) if camp is not None else "")
     script = r"""__CARDJS__
 function draw(){if(!DS.length)return;
  document.querySelectorAll(".dsin").forEach(el=>{const ids=el.dataset.ds.split(",");el.innerHTML=DS.filter(d=>ids.includes(d.id)).map(card).join("");});
@@ -989,11 +1019,36 @@ function drawChecks(){if(typeof SWR==="undefined")return;const rs=mine();let n=0
  const rv=document.getElementById("rv");if(rv)SWR.form(rv,r=>{const t=r.target||{};return t.module===SD.m&&t.tool==="phase"+SD.p&&!t.tab;},{tool:"phase"+SD.p,module:SD.m},"",CH,{});}
 if(typeof SWR!=="undefined")SWR.init({campaign:SD.cid,root:"../",page:SD.m+" Phase "+SD.p,same:()=>true,onChange:drawChecks});
 drawChecks();
-function forPrint(){const shut=[...document.querySelectorAll("main details:not([open])")];shut.forEach(d=>d.open=true);   // every step unfolded, the summary text first
- document.getElementById("printsum").textContent=filled();return shut;}
-const pb=document.getElementById("pdfb");if(pb)pb.onclick=()=>{const shut=forPrint(),t=document.title;document.title=SD.file.replace(/\.txt$/,"");
- setTimeout(()=>{window.print();shut.forEach(d=>d.open=false);document.title=t;},300);};
-if(location.search.includes("print"))forPrint();   // page.html?print: ready to print (headless browsers)
+// the PDF: per dataset (latest image) the four extensions' pixel-charge fits on separate axes, the noise, the header;
+// then the phase's noise; then the checks and every comment. Text size: the A- / A+ setting.
+function quad(e,x,k){k=k||1;const W=400,H=Math.round(240*Math.min(k,1.35)),L=Math.round(52*k),R=10,T=Math.round(26*k),B=Math.round(38*k);const h=x&&x.hist,tag="masked";
+ let s=`<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" font-family="Helvetica,Arial,sans-serif"><text x="${L}" y="${17*k}" font-size="${14*k}" font-weight="700">${e}</text>`;
+ const sh=t=>s.replace(`viewBox="0 0 ${W} ${H}"`,`viewBox="0 0 ${W} ${Math.round(110*k)}"`)+t;   // no histogram: a short panel
+ if(!x)return sh(`<text x="${W/2}" y="${60*k}" font-size="${13*k}" text-anchor="middle" fill="#666">not processed</text></svg>`);
+ if(!x.resolved||!h||!h["counts_"+tag]){return sh(`<text x="${W/2}" y="${50*k}" font-size="${13*k}" text-anchor="middle" fill="#444">electron peaks not resolved</text><text x="${W/2}" y="${74*k}" font-size="${13*k}" text-anchor="middle">noise σ = ${f(x.noise)} e-${x.gain?` (${f(x.noise*x.gain)} ADU)`:""}</text></svg>`);}
+ const y=h["counts_"+tag],mo=h["model_"+tag]||[],n=y.length,x0=h.x0,bw=h.bin,xmax=x0+bw*n;let ymax=1;y.forEach(v=>{if(v>ymax)ymax=v;});
+ const X=u=>L+(u-x0)/(xmax-x0)*(W-L-R),lo=0.5,Y=v=>H-B-(Math.log10(Math.max(v,lo))-Math.log10(lo))/(Math.log10(ymax*3)-Math.log10(lo))*(H-T-B);
+ for(let j=0;j<=Math.floor(xmax);j++)s+=`<line x1="${X(j)}" x2="${X(j)}" y1="${T}" y2="${H-B}" stroke="#e3e3e3"/><text x="${X(j)}" y="${H-B+14*k}" font-size="${11*k}" text-anchor="middle">${j}</text>`;
+ for(let j=0;10**j<=ymax*3;j++)s+=`<line x1="${L}" x2="${W-R}" y1="${Y(10**j)}" y2="${Y(10**j)}" stroke="#eee"/><text x="${L-4}" y="${Y(10**j)+4*k}" font-size="${10*k}" text-anchor="end">${10**j>=1000?"1e"+j:10**j}</text>`;
+ let pth="";y.forEach((v,i)=>{pth+=(i?"L":"M")+X(x0+i*bw)+" "+Y(v)+"L"+X(x0+(i+1)*bw)+" "+Y(v);});
+ s+=`<rect x="${L}" y="${T}" width="${W-L-R}" height="${H-T-B}" fill="none" stroke="#000"/><path d="${pth}" fill="none" stroke="#000" stroke-width="1"/>`;
+ if(mo.length){let pm="";mo.forEach((v,i)=>{pm+=(i?"L":"M")+X(x0+(i+.5)*bw)+" "+Y(v);});s+=`<path d="${pm}" fill="none" stroke="#0b1f8f" stroke-width="2"/>`;}
+ s+=`<text x="${(L+W-R)/2}" y="${H-6}" font-size="${11*k}" text-anchor="middle">pixel charge [e-]</text><text transform="translate(13 ${(T+H-B)/2}) rotate(-90)" font-size="${11*k}" text-anchor="middle">pixels per bin</text>`;
+ const lam=x.dc_m!=null?`λ = ${f(x.dc_m,3)}${x.dc_m_err!=null?" ± "+f(x.dc_m_err,2):""} e-/pix`:"";
+ return s+`<text x="${W-R-6}" y="${T+16*k}" font-size="${12*k}" text-anchor="end">${lam}</text><text x="${W-R-6}" y="${T+32*k}" font-size="${12*k}" text-anchor="end">σ = ${f(x.noise)} e-</text><text x="${W-R-6}" y="${T+48*k}" font-size="${11*k}" text-anchor="end" fill="#555">gain ${f(x.gain,4)} ADU/e-</text></svg>`;}
+function buildPdf(){const ts=+getComputedStyle(document.documentElement).getPropertyValue("--ts")||1;const rs=mine();
+ let s=`<h1>${esc(SD.title)}</h1><div>made ${new Date().toISOString().slice(0,16).replace("T"," ")} · clusters removed; λ: dark current, σ: noise</div>`,first=true;
+ for(const r of SD.rep){s+=`<section class="pp${first?" first":""}"><h2>${esc(r.label)}</h2><div class="quad">${EX.map(e=>quad(e,r.exts[e],ts)).join("")}</div>`
+  +`<div class="nz"><b>Noise:</b> ${EX.filter(e=>r.exts[e]).map(e=>`${e} ${f(r.exts[e].noise)} e-`).join(" · ")}</div>`
+  +`<h3>Image header: ${esc(r.stem)}</h3><div class="hdr${ts>1.4?" bigger":ts>1.05?" big":""}">${r.header.map(([k,v])=>`<div><b>${esc(k)}</b> = ${esc(v)}</div>`).join("")}</div></section>`;first=false;}
+ if(SD.noise.length)s+=`<section class="pp${first?" first":""}"><h2>Noise</h2>${SD.noise.map(l=>`<div class="cm">${esc(l)}</div>`).join("")}</section>`;
+ const st=k=>{const q=rs.filter(r=>(r.target||{}).page==="summary"&&(r.target||{}).tab===k&&["approved","concern","rejected"].includes(r.status));return q.length?(q[q.length-1].status==="approved"?"YES":"NO"):"not checked";};
+ s+=`<section class="pp"><h2>Checks and comments</h2><table class="ckl">${SD.keys.map((k,i)=>`<tr><td>${i+1}. ${esc(SD.labels[i])}</td><td><b>${st(k)}</b></td></tr>`).join("")}</table><h3>Comments</h3>`
+  +(rs.length?rs.map(r=>{const t=r.target||{};const w=[t.page==="summary"&&t.tab?SD.labels[SD.keys.indexOf(t.tab)]:"",t.ext,t.section,t.tool==="image"?"image "+t.page:""].filter(Boolean).join(" · ");
+   return `<div class="cm"><b>${esc(r.reviewer||"?")}</b> <span class="w">${esc(String(r.updated||r.created||"").slice(0,16).replace("T"," "))} · ${esc(r.status)}${w?" · "+esc(w):""}</span><br>${esc(r.comment||"").replace(/\n/g,"<br>")}</div>`;}).join(""):"<div>No comment yet.</div>")+`</section>`;
+ document.getElementById("printdoc").innerHTML=s;}
+const pb=document.getElementById("pdfb");if(pb)pb.onclick=()=>{buildPdf();const t=document.title;document.title=SD.file.replace(/\.txt$/,"");setTimeout(()=>{window.print();document.title=t;},200);};
+if(location.search.includes("print"))setTimeout(buildPdf,0);   // page.html?print: the report ready to print (headless browsers)
 const xb=document.getElementById("exp");if(xb)xb.onclick=()=>{const b=new Blob([filled()],{type:"text/plain"});const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=SD.file;a.click();};
 if(location.hash.startsWith("#st_")){const d=document.getElementById(location.hash.slice(1));if(d)d.open=true;}""".replace(
         "__CARDJS__", CARD_JS).replace("__DATA__", json.dumps(data, default=str)).replace("__SD__", json.dumps(sd, default=str))
