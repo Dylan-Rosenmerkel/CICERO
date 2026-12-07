@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""run_sequences: same-place delayed decay-sequence searches (32Si->32P, 210Pb->210Bi, 210Bi->210Po) on CICERO /
+superWADERs cluster files, raw data, or simulated data sets. See docs/SEQUENCES.md.
+
+  run_sequences build   INPUT -o STORE [--raw] [--npbin N --nsbin M] [-j 4]   catalogues (or raw data via run_CICERO) -> store
+  run_sequences search  STORE -o OUT [--chains si32,pb210,pb210_surface,bipo210] [-R 100] [--inject 400]
+                        [--plateau-keV X] [--continuous-readout]
+  run_sequences simulate -o STORE [--ccds 26 --days 365 --npbin 1 --nsbin 1 --bkg-rate 0.85 --si32 12.1
+                        --pb210-bulk 0 --pb210-surface 56 --alpha-rate 0 --plateau-keV X --seed 1]
+  run_sequences closure  -o OUT [simulate options] [--chains ...]          simulate + search + truth comparison
+Heavy steps wait for ~/saturn_safety (if present); raw data are clustered on local /tmp. Run under
+ionice -c3 nice -n 10 (and a systemd-run MemoryMax scope) on shared servers.
+"""
+import argparse, json, os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("cmd", choices=("build", "search", "simulate", "closure")); ap.add_argument("input", nargs="?")
+    ap.add_argument("-o", "--out", required=True); ap.add_argument("--raw", action="store_true"); ap.add_argument("-j", type=int, default=4)
+    ap.add_argument("--npbin", type=int, default=1); ap.add_argument("--nsbin", type=int, default=1)
+    ap.add_argument("--images", nargs="*", default=None, help="image folders / lists: binning from their FITS headers")
+    ap.add_argument("--chains", default="si32,pb210,pb210_surface,bipo210"); ap.add_argument("-R", type=int, default=100)
+    ap.add_argument("--inject", type=int, default=1500); ap.add_argument("--plateau-keV", type=float, default=None)
+    ap.add_argument("--eff-correction", default=None, help="raw-level efficiency correction: rawpairs compare CSV or {chain: factor} JSON")
+    ap.add_argument("--alphas", action="store_true", help="also the alpha analyses (U/Th/Po windows, alpha-alpha sequences)")
+    ap.add_argument("--tritium", action="store_true", help="also the tritium spectral fit (per readout mode, shared activity)")
+    ap.add_argument("--joint", action="store_true", help="also the joint fit of 32Si and surface 210Pb (needed when both are present; bulk 210Pb is constrained by its single-chain limit)")
+    ap.add_argument("--geometry", default=None, help="CCD format: damicm (default), damic2015, damic_snolab, or 'ncol,nrow,thick_um[,pix_um]'")
+    ap.add_argument("--continuous-readout", action="store_true"); ap.add_argument("--no-quality", action="store_true"); ap.add_argument("--library", default=None)
+    for k, v in (("ccds", 26), ("days", 365.0), ("bkg-rate", 0.85), ("si32", 12.1), ("pb210-bulk", 0.0),
+                 ("pb210-surface", 56.0), ("alpha-rate", 0.0), ("seed", 1)):
+        ap.add_argument(f"--{k}", type=type(v), default=v)
+    a = ap.parse_args()
+    from sequences import store as ST, simulate as SIM, pipeline as PL, chains as CH, search as SR
+    if a.cmd == "build":
+        if a.raw:
+            ST.build_from_raw(a.input, a.out, jobs=a.j, npbin=a.npbin, nsbin=a.nsbin)
+        else:
+            ST.build(a.input, a.out, npbin=a.npbin, nsbin=a.nsbin, images=a.images)
+        return
+    from sequences import mc as MC
+    lib = SIM.build_library(a.library, geo=MC.get_geometry(a.geometry))
+    truth = None
+    if a.cmd in ("simulate", "closure"):
+        st, truth = SIM.simulate_dataset(n_ccd=a.ccds, days=a.days, npbin=a.npbin, nsbin=a.nsbin, bkg_rate=a.bkg_rate,
+                                         si32=a.si32, pb210_bulk=a.pb210_bulk, pb210_surface=a.pb210_surface,
+                                         alpha_rate=a.alpha_rate, plateau_keV=a.plateau_keV, seed=a.seed, lib=lib)
+        if a.cmd == "simulate":
+            st.save(a.out); truth.to_csv(os.path.join(a.out, "truth.csv"), index=False); return
+    else:
+        st = ST.Store.load(a.input)
+    if a.cmd == "search" and not a.no_quality:
+        st, _ = PL.quality(st)
+    if a.continuous_readout:
+        st, _ = SR.merge_splits(st)
+    plat = {c: a.plateau_keV for c in st.images.ccd.unique()} if a.plateau_keV else None
+    res = {}
+    if a.joint:
+        from sequences import joint as J
+        beta = [c for c in a.chains.split(",") if c in ("si32", "pb210_surface")]   # bulk 210Pb: single-chain limit only
+        s, _ = J.run_joint(st, beta, lib, R=a.R, n_inject=a.inject, plateau=plat, truth=truth, out=a.out, eff_corr=a.eff_correction)
+        res["joint"] = s
+    if a.chains:                                    # 32Si first, then 210Pb with the measured 32Si as a fixed component
+        r_, _ = PL.sequential(st, [c.name for c in CH.get(a.chains)], lib, R=a.R, n_inject=a.inject, plateau=plat, out=a.out,
+                              truth=truth, eff_corr=a.eff_correction)
+        res.update(r_)
+    if a.cmd == "search" and a.alphas:
+        from sequences import alphas as AL
+        res["alphas"] = AL.run_alpha(st, lib, plateau=plat)
+    if a.cmd == "search" and a.tritium:
+        from sequences import tritium as TRI
+        kn = TRI.known_from_results(res)                 # 32Si / 210Pb measured by the pair search -> their spectra in the fit
+        res["tritium_free"] = TRI.run(st, mass_kg=lib.geo.mass_kg)
+        res["tritium"] = TRI.run(st, mass_kg=lib.geo.mass_kg, known=kn, lib=lib) if kn else res["tritium_free"]
+    json.dump(res, open(os.path.join(a.out, "summary.json"), "w"), indent=1, default=float)
+
+
+if __name__ == "__main__":
+    main()
