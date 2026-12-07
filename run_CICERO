@@ -48,11 +48,17 @@ Clustering (--clusterer auto, the default), chosen per CCD after calibration and
                                                  small clusters in sparse, low-dark-charge blocks (run-pooled dark
                                                  charge when the run setting has >= 2 images and DC <= 1.5e-2 e-/pix)
   electron counting, crowded (core fill >= 0.10) A_GMX crowded mode
+    (the core fill of the crowded switch is the median over up to 8 images of the run setting, per CCD, when the
+     run has >= 2 images, so one run is clustered in one mode; $CICERO_RUN_MODE=0: per image; $AGMX_CROWDED=on forces it)
   read noise >= 1 e-, or a structured background A_GMX 'unmodelled' (hysteresis on the calibrated image)
   flooded (no peaks, > 10 e-/pix)                threshold clusterer above the flooding level (subtracted per row),
                                                  at 10 / 30 x the charge width (not the read noise)
   peaks not resolved, not flooded                threshold clusterer (--thresholds; auto -> sigma0 rule there)
 Every choice and every fallback is written to summary.txt, characterisation/<image>.json and each ROOT file.
+Every cluster also gets a topology tag and lateral spread (engine/topology.py): topo_class (0 point-like, 1 extended,
+2 straight track, 3 faint line = readout artefact, -1 < 3.5 e-), topo_sigma_long / topo_sigma_trans, sigma_lat (+ _err) of
+point-like clusters, depth_um when $CICERO_DIFFUSION="A,b" gives the CCD's diffusion model. Point-like covers electron AND
+nuclear recoils: topology cannot tell them apart below ~100 keVee.
 """
 # Only the standard library at module level: this part has to run in any python, before the environment is found.
 import argparse
@@ -283,7 +289,8 @@ clustering (--clusterer; default auto):
     'no CCD signal' but a sharp zero peak ('quiet') kept, as electron counting (cannot be told from a very low DC)
     electron counting, core fill < 0.10             A_GMX + Bayesian few-electron switch (run-pooled dark charge
                                                     when >= 2 images share the run setting and DC <= 1.5e-2 e-/pix)
-    electron counting, core fill >= 0.10            A_GMX crowded mode
+    electron counting, core fill >= 0.10            A_GMX crowded mode (run median core fill per CCD when >= 2 images
+                                                    share the run setting; $CICERO_RUN_MODE=0 -> per image)
     read noise >= 1 e- / structured background      A_GMX 'unmodelled' (hysteresis); > 30 % of the pixels above
                                                     4.5 e- -> threshold clusterer instead (flood guard)
     flooded (no peaks, > 10 e-/pix)                 threshold clusterer above the flooding level, 10 / 30 x the
@@ -526,6 +533,10 @@ def build_parser(full=False):
     g.add_argument("--hist", action="append", metavar="pixels:LO:HI|clusters:LO:HI", default=[],
                    help="histogram per image and CCD with automatically chosen binning: pixel charge LO..HI electrons "
                         "or cluster energy LO..HI keV (repeat for several ranges) -> hist/ (CSV, PNG; on the image pages)")
+    g.add_argument("--sequences", metavar="CHAINS", nargs="?", const="si32,pb210,pb210_surface,bipo210,alphas,tritium",
+                   help="decay-sequence and alpha analyses on this campaign's cluster files (sequences/, docs/SEQUENCES.md): "
+                        "same-place delayed pairs 32Si->32P, 210Pb->210Bi (bulk/surface; add 'joint' for the unvalidated joint fit), 210Bi->210Po, alpha "
+                        "spectroscopy (U/Th/Po), alpha-alpha sequences, tritium spectral fit; binning from the image headers -> sequences/")
     g.add_argument("--composite", action="store_true",
                    help="run MakeComposite_Fe55_Clusters_Extensions.cc on the cluster files per image type and module")
     g.add_argument("--composite-macro", metavar="PATH", default=os.environ.get("MAKECOMPOSITE_MACRO", DEFAULT_COMPOSITE_MACRO),
@@ -858,7 +869,8 @@ def front_end(run, NP, images, base_kw):
     args = run.args
     run.say(f"characterisation of {len(images)} image(s)")
     tasks, recs, skipped = NP.auto_tasks(images, run.out, base_kw, args.gain, args.gain_file, args.skip_start,
-                                         log=lambda m: run.say(m.strip()), pool=args.clusterer == "auto")
+                                         log=lambda m: run.say(m.strip()), pool=args.clusterer == "auto",
+                                         run_mode=args.clusterer == "auto")
     lines = run.lines["front"]
     for f, why in skipped:
         if args.skip_variance and os.path.basename(f).startswith(("var_", "std_")):
@@ -1671,6 +1683,59 @@ def render_all(run, crit, mods_of, fresh, scope, refresh=False):
     return configs, rows, roots, tool_lines
 
 
+
+# ---- --sequences ------------------------------------------------------------------------------------------------
+def sequences_step(run, args, files):
+    """run_sequences on the campaign's cluster files (root/): store with binning from the headers of this run's images,
+    quality cuts, split merging, the requested chains (si32, pb210, pb210_surface: single-chain fits, 'joint' adds the joint fit; bipo210; alphas)."""
+    import json as _json
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from sequences import store as SST, pipeline as SPL, chains as SCH, joint as SJ, alphas as SAL, simulate as SSIM
+    from sequences import search as SSR
+    out = os.path.join(run.camp.root if hasattr(run.camp, "root") else os.path.dirname(run.dirs["root"]), "sequences")
+    os.makedirs(out, exist_ok=True)
+    imgs = [p for p in files if p.endswith((".fz", ".fits"))]
+    lines = ["decay sequences (--sequences):"]
+    try:
+        SST.build(run.dirs["root"], os.path.join(out, "store"), images=imgs, log=run.say)
+        st = SST.Store.load(os.path.join(out, "store"))
+        st, _ = SPL.quality(st, log=run.say)
+        st, nm = SSR.merge_splits(st, log=run.say)
+        lib = SSIM.build_library(log=run.say)
+        want = [c.strip() for c in args.sequences.split(",") if c.strip()]
+        res = {}
+        def ci(v):
+            return f"{v[0]:.3g}-{v[1]:.3g}" if v else "n/a (no efficiency: data too short or not sensitive)"
+        beta = [c for c in want if c in ("si32", "pb210", "pb210_surface")]
+        seq_res, _ = SPL.sequential(st, beta, lib, out=out, log=run.say) if beta else ({}, {})   # 32Si first, 210Pb with it subtracted
+        for name in beta:
+            s = seq_res[name]; res[name] = s
+            lines.append(f"  {name}: n = {s['n_candidates']}, B = {s['B']:.1f}, S = {s['S']:.1f}, Z = {s['Z']:.1f}, "
+                         f"rate 95% {ci(s['rate_ci95'] if s['eps_total'] else None)} {s['rate_unit']}")
+        jb = [c for c in beta if c in ("si32", "pb210_surface")]          # 2-component joint fit; bulk 210Pb by its limit
+        if "joint" in want and len(jb) > 1:
+            s, _ = SJ.run_joint(st, jb, lib, out=out, log=run.say); res["joint"] = s
+            for c in s["components"]:
+                lines.append(f"  joint (unvalidated cross-check) {c['chain']}: S = {c['S']:.1f}, Z = {c['Z']:.1f}, "
+                             f"rate 95% {ci(c['rate_ci95'])} {c['rate_unit']}")
+        if "bipo210" in want:
+            s, _ = SPL.run_chain(st, SCH.CHAINS["bipo210"], lib, out=out, log=run.say); res["bipo210"] = s
+            lines.append(f"  bipo210: n = {s['n_candidates']}, B = {s['B']:.1f}, rate 95% {ci(s['rate_ci95'] if s['eps_total'] else None)} {s['rate_unit']}")
+        if "tritium" in want:
+            from sequences import tritium as STR
+            s = STR.run(st, log=run.say); res["tritium"] = {k: v for k, v in s.items()}
+            lines.append(f"  tritium: activity {s['activity']:.3g} (95% {s['activity_ci95'][0]:.3g}-{s['activity_ci95'][1]:.3g}), "
+                         f"95% UL {s['activity_ul95']:.3g} {s['unit']}")
+        if "alphas" in want:
+            s = SAL.run_alpha(st, lib, log=run.say); res["alphas"] = s
+            lines.append(f"  alphas: {s['counts']['n_alpha']} (saturated readout: {s['saturated']}, spectroscopy: {s['spectroscopy']})")
+        _json.dump(res, open(os.path.join(out, "summary.json"), "w"), indent=1, default=float)
+        lines.append(f"  -> {out}")
+    except Exception as e:                            # never stop the campaign for this analysis
+        import traceback
+        traceback.print_exc(); run.failed.append(("sequences", "sequences", str(e))); lines.append(f"  failed: {e}")
+    return lines
+
 def main(argv=None):
     args = parse_args(argv)
     phase_line = apply_phase(args, sys.argv[1:] if argv is None else list(argv))
@@ -1823,6 +1888,8 @@ def main(argv=None):
         al, af = AN.run(run.camp, names, mods_of, run.dirs["logs"], log=run.say)
         run.lines["comm"] += ["extra analyses (--analysis):"] + al + [""]
         run.failed += [(n, "analysis", e) for n, e in af]
+    if args.sequences:                                # decay-sequence / alpha analyses on all cluster files of the campaign
+        run.lines["comm"] += sequences_step(run, args, files) + [""]
     run.camp.add_run(sys.argv, tools_now + (["packet"] if l0_pages else []), list(need), done,
                      [ln for k in ("raw", "front", "gc", "comp") for ln in run.lines[k]])
     run.camp.save()

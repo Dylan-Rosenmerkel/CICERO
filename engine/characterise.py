@@ -68,11 +68,11 @@ import autoconfig_panaSKImg as A      # noqa: E402
 import naming                         # noqa: E402
 
 VERSION = "characterise-0.1 (2026-11-11)"
-SKIP_KEYS = ("NDCM", "NSAMP", "NSKIPS", "ANSAMP")
+SKIP_KEYS = ("NDCM", "NSAMP", "NSKIPS", "ANSAMP", "NDCMS")
 COUNTING_SIG_OVER_GAIN = 0.3      # autoconfig --max-sig-over-gain: resolved peaks
 NOISE_UNMODELLED_E = 1.0          # adaptive_cluster noise_max (physics audit 2026-10-25)
 EXCESS_RATIO = 3.0                # adaptive_cluster excess_ratio
-CROWD_FILL = 0.10                 # crowded.CROWD_FILL
+CROWD_FILL = 0.10                 # crowded.CROWD_FILL (plus crowded.TRACK_FILL / TRACK_FRAC, 2026-12-06)
 POOL_LAM = 1.5e-2                 # e-/pix: run-pooled dark charge only below this (agmx_switch FC_AGMX: above it the
                                   # soft-candidate fraction is too high for the Bayesian finder anywhere)
 FLOOD_E = 10.0                    # e-/pix: a CCD without resolved peaks and more mean charge than this is 'flooded'
@@ -131,8 +131,16 @@ def detect_form(path):
     with fits.open(path) as hd:
         h0 = hd[0].header
         shapes = [(i, h.data.shape) for i, h in enumerate(hd) if h.data is not None and np.ndim(h.data) in (2, 3)]
-    nsk, key = _nskips(h0)
+        nsk, key = _nskips(h0)
+        if key is None and shapes:                       # skips given only in the image extensions' headers
+            nsk, key = _nskips(hd[shapes[0][0]].header)
+            key = key and f"{key} (extension header)"
     ncol = h0.get("NCOL")
+    if ncol is None and nsk > 1 and shapes and len(shapes[0][1]) == 2 and shapes[0][1][1] % nsk == 0:
+        ncol = shapes[0][1][1] // nsk
+        return item("raw", f"no NCOL: data {shapes[0][1][1]} columns = {ncol} x {key} {nsk} (panaSKImg layout: the "
+                    f"skips of a pixel are consecutive along the row)", "medium", nskips=nsk, shape=shapes[0][1],
+                    layout="interleaved_axis1")
     if not shapes:
         return item("unknown", "no 2-D/3-D image extension", "high", nskips=nsk)
     sh = shapes[0][1]
@@ -253,13 +261,18 @@ def geometry_record(h0, hdul, args):
     ccd_cols, geo, ncol, nsbin = A.geometry(h0, hdul, ref["input"]["image"], args)
     nrow = int(h0.get("NROW", hdul[1].header.get("NAXIS2", 0)))
     npbin = int(h0.get("NPBIN", 1) or 1)
-    if args.ccd_cols is not None:
+    src = geo.get("geometry_source")
+    if src == "--ccd-cols":
         meth, conf = "--ccd-cols", "high"
-    elif all(k in h0 for k in ("PHYSCOL", "NCOLPRE", "PRESCAN")):
+    elif src == "header":
         meth, conf = (f"header PHYSCOL {h0['PHYSCOL']} - NCOLPRE {h0['NCOLPRE']} + PRESCAN {h0['PRESCAN']} "
                       f"(autoconfig.geometry)"), "high"
+    elif src == "data":
+        meth, conf = f"{geo.get('geometry_data')} (no PHYSCOL/NCOLPRE/PRESCAN in the header)", "medium"
     else:
-        meth, conf = f"reference JSON ccd_cols {ref['input']['image']['ccd_cols']} (no PHYSCOL/NCOLPRE/PRESCAN)", "low"
+        meth, conf = f"reference JSON ccd_cols {ref['input']['image']['ccd_cols']} (no PHYSCOL/NCOLPRE/PRESCAN"
+        meth += f"; {geo['geometry_data']})" if geo.get("geometry_data") else ")"
+        conf = "low"
     n_ext = sum(1 for i, h in enumerate(hdul) if i > 0 and h.data is not None and np.ndim(h.data) >= 2)
     return item(dict(nrow=nrow, ncol=ncol, npbin=npbin, nsbin=nsbin, ncolpre=h0.get("NCOLPRE"),
                      prescan=h0.get("PRESCAN"), physcol=h0.get("PHYSCOL"), ccd_cols_unbinned=ccd_cols,
@@ -542,8 +555,13 @@ def decide_ccd(Q, valid, plan):
     lam = float(np.median(bg.lam[valid]))
     unmod = (noise >= 0.5 and noise >= EXCESS_RATIO * sigma) or (AM.PHYS_FIX and sigma >= NOISE_UNMODELLED_E)
     fill = float(CR.core_fill(Qv, valid, bg)) if not unmod else float("nan")
+    tfrac = float(CR.track_fraction(Qv, valid, bg)) if (not unmod and fill >= CR.TRACK_FILL) else 0.0
     planned = (plan or {}).get("clusterer", "agmx")
     above = float(np.mean(Qv[valid] > 4.5)) if valid.any() else 0.0
+    rm = (plan or {}).get("run_mode")
+    # crowded switch: the run's median core fill / track fraction when measured (native_pipeline.run_mode_decision),
+    # else this image's own; the image's own numbers are recorded in both cases
+    cfill, ctf = (rm["core_fill_median"], rm["track_fraction_median"]) if rm else (fill, tfrac)
     if planned == "threshold" and (plan or {}).get("flooded"):
         chain = "threshold"
         why = (plan or {}).get("why", "flooded")
@@ -560,15 +578,23 @@ def decide_ccd(Q, valid, plan):
     elif planned == "threshold":
         chain = "threshold"
         why = "not electron counting (peaks not resolved) and read noise < 1 e-"
-    elif fill >= CROWD_FILL:
+    elif CR.crowded_decision(cfill, ctf)[0]:
         chain = "crowded"
-        why = f"core fill {fill:.3f} >= {CROWD_FILL}"
+        why = (rm["why"] if rm else CR.crowded_decision(fill, tfrac)[1])
     else:
         chain = "agmx"
-        why = f"electron counting, core fill {fill:.3f} < {CROWD_FILL}"
-    if chain in ("agmx", "crowded") and abs(fill - CROWD_FILL) < 0.02:
-        fb.append(f"core fill {fill:.3f} within 0.02 of the crowded-mode cut {CROWD_FILL}: the mode may flip between "
-                  f"images / CCDs of one run")
+        why = "electron counting, " + (rm["why"] if rm else CR.crowded_decision(fill, tfrac)[1])
+    if (chain in ("agmx", "crowded") and not rm and
+            (abs(fill - CROWD_FILL) < 0.25 * CROWD_FILL or
+             (CR.USE_TRACK_RULE and fill >= CR.TRACK_FILL and abs(tfrac - CR.TRACK_FRAC) < 0.05))):
+        fb.append(f"core fill {fill:.3f} / track fraction {tfrac:.2f} near the crowded-mode cuts ({CROWD_FILL}; "
+                  f"{CR.TRACK_FILL} with {CR.TRACK_FRAC}): the mode may flip between images / CCDs of one run")
+    if chain in ("agmx", "crowded") and rm and CR.crowded_decision(fill, tfrac)[0] != (chain == "crowded"):
+        fb.append(f"this image alone (core fill {fill:.3f}) would be {'crowded' if chain == 'agmx' else 'standard'}; "
+                  f"run-level mode used (median {cfill:.3f})")
+    hint = CR.dense_tracks_hint(cfill, ctf) if chain == "agmx" else None
+    if hint:
+        fb.append(hint + (" [run median]" if rm else ""))
     if planned == "unmodelled" and chain != "unmodelled":
         fb.append(f"planned 'unmodelled' (autoconfig noise) but A_GMX's own read noise {sigma:.3f} e- / background "
                   f"spread {noise:.3f} e- do not meet the test -> '{chain}'")
@@ -579,6 +605,9 @@ def decide_ccd(Q, valid, plan):
                crowded="on" if chain == "crowded" else "off",
                fewe=("auto" if chain in ("agmx",) else "off"),
                fallbacks=fb, seconds=round(time.time() - t0, 2))
+    dec["track_fraction"] = item(tfrac, "crowded.track_fraction (core pixels in elongated core components)", "high")
+    if rm:
+        dec["run_mode"] = rm
     if chain == "crowded":
         dec["fewe_note"] = "fewe off: agmx_switch leaves crowded-mode images to A_GMX"
     return dec, bg, sigma
@@ -641,6 +670,15 @@ def characterise_many(paths, out_dir=None, gain=None, gain_file=None, autoconfig
                       skip_start=0):
     """records of all files, gains resolved across the run settings, chain plans. Returns (records, groups)."""
     recs = []
+    autoconfig_args = list(autoconfig_args)
+    garg = parse_gain_arg(gain)
+    if garg and "--gain" not in autoconfig_args:
+        # --gain is also the PRIOR of the characterisation: autoconfig decides there whether the electron peaks are
+        # resolved (noise / prior gain < 0.3) and checks the comb spacing against the prior. With the reference prior
+        # (1.31 ADU/e-) a CCD of another gain is called unresolved (e.g. 0.18 e- noise at 10 ADU/e-: 1.7 ADU / 1.31 >
+        # 0.3) and gets the threshold clusterer instead of A_GMX.
+        autoconfig_args += ["--gain", str(garg["*"]) if "*" in garg else
+                            ",".join(f"{k}={v}" for k, v in garg.items())]
     for p in paths:
         try:
             recs.append(characterise(p, out_dir, autoconfig_args, exts, skip_start))
@@ -686,6 +724,11 @@ def gain_args_for(rec):
         if g.get("source") not in (None, "comb"):
             over[int(e[3:])] = float(g["value"])
             parts.append(f"{e}={g['value']}")
+            any_ = True
+        elif g.get("argument_gain") is not None:
+            # comb measured with --gain as the prior (characterise_many): the fit keeps that prior, not the
+            # reference one (whose window would not even contain the comb gain of a CCD of another gain)
+            parts.append(f"{e}={float(g['argument_gain'])}")
             any_ = True
         else:
             parts.append(f"{e}={gp.get(e, 1.0)}")

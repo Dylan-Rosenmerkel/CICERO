@@ -171,8 +171,14 @@ def adaptive_cluster(Q, valid, bg=None, sigma=None, sigma_crowd=None, occ_thr=0.
     if engine == "gmx" and cmode != "off":
         import crowded as CR
         fill = CR.core_fill(Q, valid, bg)
-        on = cmode == "on" or fill >= (CR.CROWD_FILL if crowd_fill is None else crowd_fill)
-        info.update(core_fill=fill, crowded_mode=bool(on))
+        tfrac = CR.track_fraction(Q, valid, bg) if (cmode == "auto" and fill >= CR.TRACK_FILL) else float("nan")
+        on_auto, why_auto = CR.crowded_decision(fill, tfrac if np.isfinite(tfrac) else 0.0, crowd_fill)
+        on = cmode == "on" or on_auto
+        info.update(core_fill=fill, track_fraction=tfrac, crowded_mode=bool(on),
+                    crowded_why="crowded='on'" if cmode == "on" else why_auto)
+        hint = CR.dense_tracks_hint(fill, tfrac, crowd_fill) if cmode == "auto" else None
+        if hint:
+            info["crowded_hint"] = hint
         if on:
             bg, info["bg_override"] = CR.regional_background(Q, valid, bg)
             bg, info["bg_columns"] = CR.column_background(Q, valid, bg)

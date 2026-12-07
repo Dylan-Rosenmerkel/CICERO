@@ -22,6 +22,7 @@ max(60 e-, 5 noise)) is >= CROWD_FILL: L2 surface images 0.27-0.31, Am-241 0.43-
   split_crossings      a cluster that holds two straight lines crossing as an X is split into the two tracks.
   link_tracks          collinear straight fragments of one track joined (after clustering).
 """
+import os
 import numpy as np
 from scipy import ndimage as nd
 from scipy import stats
@@ -30,7 +31,14 @@ from scipy.spatial import cKDTree
 import agent_methods as AM
 import methods2 as M2
 
-CROWD_FILL = 0.10          # core fill at which crowded='auto' switches crowded mode on
+CROWD_FILL = 0.10          # core fill at which crowded='auto' switches crowded mode on regardless of the track content
+USE_TRACK_RULE = os.environ.get("AGMX_TRACK_RULE", "0") != "0"   # off by default (2026-12-06), see below
+TRACK_FILL = 0.02          # with USE_TRACK_RULE: crowded also from this core fill on if the core is mostly tracks:
+TRACK_FRAC = 0.30          # MINER-like images at 1-4 h (fill 0.021-0.090, track fraction 0.34-0.79) gain 3-19 pts with
+                           # crowded on, but Fe-55 production-module images with cosmic tracks (small / binned images 5-7)
+                           # reach the same track fractions (up to 0.6-0.97), and crowded mode only adds fragments there.
+                           # No clean automatic cut found -> default = core fill alone; MINER-like images: crowded='on'.
+TRACK_LEN, TRACK_ELONG = 12.0, 4.0   # px / length-to-width: a core component counted as a track
 CORE_E = 60.0              # core threshold [e-] (and 5 x the noise of the smoothed dark charge)
 
 
@@ -40,6 +48,52 @@ def _smoothed(Q, valid, bg, smooth=1.0):
     Rs = nd.gaussian_filter(R, smooth)
     nz = np.sqrt(np.maximum(bg.lam, 0)) / (2 * np.sqrt(np.pi) * smooth)
     return R, Rs, nz
+
+
+def track_fraction(Q, valid, bg, core_e=CORE_E, smooth=1.0, min_pix=6):
+    """fraction of the core pixels in elongated core components (4-sigma length >= TRACK_LEN px and length/width >=
+    TRACK_ELONG): tracks vs blobs (Fe-55 / X-ray images are blobs)"""
+    _, Rs, nz = _smoothed(Q, valid, bg, smooth)
+    core = (Rs > np.maximum(core_e, 5 * nz)) & valid
+    lab, n = nd.label(core, structure=np.ones((3, 3), bool))
+    if n == 0:
+        return 0.0
+    trk = 0
+    for i, sl in enumerate(nd.find_objects(lab), start=1):
+        yy, xx = np.nonzero(lab[sl] == i)
+        if len(yy) < min_pix:
+            continue
+        ev = np.linalg.eigvalsh(np.cov(np.vstack([xx, yy]).astype(float)))
+        L, W = 4 * np.sqrt(max(ev[1], 0.0)), 4 * np.sqrt(max(ev[0], 1e-3))
+        if L >= TRACK_LEN and L / max(W, 1.0) >= TRACK_ELONG:
+            trk += len(yy)
+    return trk / float(core.sum())
+
+
+def crowded_decision(fill, tfrac, crowd_fill=None):
+    """(on, why) of crowded='auto' from the core fill and the track fraction"""
+    cf = CROWD_FILL if crowd_fill is None else crowd_fill
+    if fill >= cf:
+        return True, f"core fill {fill:.3f} >= {cf}"
+    if USE_TRACK_RULE and fill >= TRACK_FILL and tfrac >= TRACK_FRAC:
+        return True, f"core fill {fill:.3f} >= {TRACK_FILL} and track fraction {tfrac:.2f} >= {TRACK_FRAC}"
+    if USE_TRACK_RULE and fill >= TRACK_FILL:
+        return False, f"core fill {fill:.3f} < {cf}, track fraction {tfrac:.2f} < {TRACK_FRAC}"
+    return False, f"core fill {fill:.3f} < {cf}" + (f" (track fraction {tfrac:.2f})" if tfrac else "")
+
+
+def dense_tracks_hint(fill, tfrac, crowd_fill=None):
+    """advisory only (never changes the mode): a message when an image stays standard (fill < CROWD_FILL) yet has
+    TRACK_FILL <= fill and track fraction >= TRACK_FRAC, i.e. dense tracks as in MINER/HFIR exposures; None otherwise.
+    Fe-55 binned images with muons can also trigger it (2026-12-06), hence a hint and not a switch."""
+    cf = CROWD_FILL if crowd_fill is None else crowd_fill
+    if not (np.isfinite(fill) and np.isfinite(tfrac)) or fill >= cf or USE_TRACK_RULE:
+        return None
+    if fill >= TRACK_FILL and tfrac >= TRACK_FRAC:
+        return (f"dense tracks: core fill {fill:.3f} < {cf} (standard mode) but track fraction {tfrac:.2f} >= "
+                f"{TRACK_FRAC}; for track-dominated exposures (e.g. MINER/HFIR) consider crowded mode "
+                f"(AGMX_CROWDED=on or crowded='on')")
+    return None
 
 
 def core_fill(Q, valid, bg, core_e=CORE_E, smooth=1.0):

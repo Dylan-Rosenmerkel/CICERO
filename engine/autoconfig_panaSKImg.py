@@ -2261,19 +2261,112 @@ def geometry(h0, hdul, img, args):
             # active region, so there is no overscan. panaSKImg then takes the pedestal
             # from the active region (it does so by itself when < 3 overscan columns).
             ccd_cols = ncol * nsbin
+    source = "--ccd-cols" if args.ccd_cols is not None else ("header" if ccd_cols is not None else None)
+    data_geo = None
+    if ccd_cols is None:
+        data_geo = geometry_from_data(hdul, ncol)
+        if data_geo["first_overscan_col"] is not None:
+            ccd_cols = data_geo["first_overscan_col"] * nsbin
+            source = "data"
     if ccd_cols is None:
         ccd_cols = int(img["ccd_cols"])
         if ccd_cols / nsbin > ncol:                            # reference does not fit this image
             ccd_cols = ncol * nsbin
+        source = "reference"
     first_ovs = ncol - int(ncol - ccd_cols / nsbin)          # first overscan column (binned)
     cfg = {"id_row_start": int(img.get("id_row_start", 0)),
            "n_cols_prescan": int(int(img.get("n_cols_prescan", 0)) / nsbin),
            "ccd_cols": first_ovs,
-           "no_overscan": first_ovs >= ncol - 2}
+           "no_overscan": first_ovs >= ncol - 2,
+           "geometry_source": source}
+    if source == "data" and data_geo["first_active_col"] is not None:
+        cfg["n_cols_prescan"] = data_geo["first_active_col"]
+    if data_geo is not None:
+        cfg["geometry_data"] = data_geo["note"]
     if cfg["no_overscan"]:
         cfg["n_cols_prescan"] = 0      # windowed readout: no prescan either
     cfg["first_overscan_row"] = first_overscan_row(h0, int(h0.get("NROW", hdul[1].header.get("NAXIS2", 0)) or 0))
     return ccd_cols, cfg, ncol, nsbin
+
+
+GEO_NSIG = 4.0        # a pixel holds charge when it is > 4 x the noise above its row's median (no gain needed)
+GEO_EDGE_MIN = 5      # charged pixels in the edge column itself: moving the edge one column costs ~ e^-5
+GEO_LOCAL_MIN = 10.0  # mean charged pixels per column over the GEO_LOCAL columns next to the edge
+GEO_LOCAL = 10
+GEO_QUIET_P = 1e-4    # a column is quiet when its count is below the 1 - 1e-4 Poisson quantile of noise alone
+
+
+def _poisson_isf(p, lam):
+    """smallest q with P(X > q) < p for X ~ Poisson(lam)"""
+    q, term, cdf = 0, math.exp(-lam), math.exp(-lam)
+    while 1.0 - cdf >= p and q < 10000:
+        q += 1
+        term *= lam / q
+        cdf += term
+    return q
+
+
+def geometry_from_data(hdul, ncol):
+    """Active columns from the image itself, for files whose header does not give them: the prescan and the overscan
+    are read but never exposed, so they hold no dark charge and no events. Per column, the pixels with charge
+    (> GEO_NSIG x the extension's noise above the row median) of all skip-averaged extensions (width ncol) are
+    counted. A column is quiet when its count is no more than noise alone gives (Poisson quantile GEO_QUIET_P of the
+    expected false count); the overscan is the run of quiet columns at the end of the row (at least 3), the prescan
+    the run at its start. The event density in the active region is far from uniform, so the edges are where the
+    charge stops, not a step fitted across the row. An edge is kept only when the columns next to it hold enough
+    charge that a one-column error is unlikely (the edge column >= GEO_EDGE_MIN charged pixels, the GEO_LOCAL
+    columns next to it >= GEO_LOCAL_MIN on average): images with little charge (short strips, 1x1 binning with
+    almost no dark current) keep the reference geometry. Returns dict(first_overscan_col, first_active_col: binned
+    column indices or None, note: text for the summary)."""
+    out = dict(first_overscan_col=None, first_active_col=None, note="")
+    counts, npix = None, 0
+    for h in hdul[1:]:
+        d = getattr(h, "data", None)
+        if d is None or np.ndim(d) != 2 or d.shape[1] != ncol or d.shape[0] < 2:
+            continue
+        d = np.asarray(d, np.float64)
+        r = d - np.median(d, axis=1, keepdims=True)
+        sig = 1.4826 * np.median(np.abs(r))
+        if not np.isfinite(sig) or sig <= 0:
+            continue
+        c = (r > GEO_NSIG * sig).sum(axis=0)
+        counts = c if counts is None else counts + c
+        npix += d.shape[0]
+    if counts is None or ncol < 2 * GEO_LOCAL + 3:
+        out["note"] = "data: no skip-averaged extension of width NCOL to look at"
+        return out
+    c = counts.astype(float)
+    lam0 = npix * 0.5 * math.erfc(GEO_NSIG / math.sqrt(2))     # charged pixels per column from noise alone
+    q = max(_poisson_isf(GEO_QUIET_P, lam0), 1)
+    loud = np.nonzero(c > q)[0]
+    if len(loud) == 0:
+        out["note"] = f"data: no column with more than {q} charged pixels"
+        return out
+
+    # first overscan column b: after the last loud column, with at least 3 quiet columns after it
+    b = int(loud[-1]) + 1
+    loc_in = c[max(b - GEO_LOCAL, 0):b].mean()
+    if not (ncol - b >= 3 and c[b - 1] >= GEO_EDGE_MIN and loc_in >= GEO_LOCAL_MIN):
+        out["note"] = (f"data: overscan edge not clear (last column with charge {b - 1}: {c[b - 1]:.0f} charged "
+                       f"pixels, {loc_in:.1f}/column next to it, {ncol - b} quiet columns after it)")
+        return out
+    out["first_overscan_col"] = b
+    note = (f"data: first overscan column {b} ({c[b - 1]:.0f} charged pixels in column {b - 1}, "
+            f"{c[b:].mean():.2f}/column after)")
+
+    # first active column a: the first loud column
+    a = int(loud[0])
+    loc_in = c[a:a + GEO_LOCAL].mean()
+    if a == 0:
+        note += "; no prescan seen: reference prescan kept"
+    elif a < b // 2 and c[a] >= GEO_EDGE_MIN and loc_in >= GEO_LOCAL_MIN:
+        out["first_active_col"] = a
+        note += f"; first active column {a} ({c[a]:.0f} charged pixels in it)"
+    else:
+        note += (f"; prescan not clear (first column with charge {a}: {c[a]:.0f} charged pixels, {loc_in:.1f}/column "
+                 f"next to it): reference prescan kept")
+    out["note"] = note
+    return out
 
 
 def first_overscan_row(h0, nrow):

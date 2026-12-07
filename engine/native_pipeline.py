@@ -841,7 +841,7 @@ def crowded_record(info, crowded):
 # per-cluster table (the clustersRec branches)
 # =============================================================================
 def cluster_table(rows, cols, off, E_props, E_final, E_seed, ps, raw, sigma_seed_eV, n_seed, ccd, nfile, times,
-                  extras=None):
+                  extras=None, ev_per_e=None):
     """All clustersRec branches of one CCD as {name: (kind, value)} (kinds as native_rootio).
 
     rows, cols: 0-based pixel indices; off: cluster offsets; E_props: pixel energies [keV] the shape quantities are
@@ -921,13 +921,16 @@ def cluster_table(rows, cols, off, E_props, E_final, E_seed, ps, raw, sigma_seed
     }
     if t0 is not None:
         B["readout_start"], B["readout_end"] = np.full(n, t0), np.full(n, t1)
+    # topology tag + lateral spread (engine/topology.py; electrons from the final energies)
+    import topology as TOPO
+    B.update(TOPO.topology(x, y, E_final * 1000.0 / (ev_per_e or PANASKIMG_EV), off))
     for k, a in (extras or {}).items():
         B[k] = a
     # finder of each cluster and the Bayesian posterior quantities (defaults for threshold / A_GMX clusters)
     B.setdefault("finder", np.full(n, FINDER["threshold"], np.int64))
     for k, v in BAYES_DEFAULTS.items():
         B.setdefault(k, np.full(n, v))
-    INT = {"Npix", "ccd", "cluster_id", "has_seed", "nfile", "agmx_cls", "agmx_regime", "finder"}
+    INT = {"Npix", "ccd", "cluster_id", "has_seed", "nfile", "agmx_cls", "agmx_regime", "finder", "topo_class"}
     out = {}
     for k in sorted(B):
         val = B[k]
@@ -1314,7 +1317,7 @@ def process_image(path, out_dir, curve=None, clusterer="threshold", thresholds="
             t_c1 = time.time()
             ncl = off.size - 1
             table = cluster_table(rows, cols, off, E_props, E_fin, E_seed, ps, raw, sigma_seed_eV, thr[3], ccd, nfile,
-                                  times, extras) if ncl else {}
+                                  times, extras, ev_per_e=eV) if ncl else {}
             if key == outputs[0][0] and ncl:
                 # clusters of >= MASK_E electrons only: smaller ones are mostly the dark charge itself (single and
                 # paired dark electrons that the clusterers also group), which the masked fit must keep
@@ -1671,7 +1674,7 @@ def expand_inputs(items):
     return out
 
 
-def auto_tasks(imgs, out, kw, gain=None, gain_file=None, skip_start=0, log=print, pool=True):
+def auto_tasks(imgs, out, kw, gain=None, gain_file=None, skip_start=0, log=print, pool=True, run_mode=True):
     """the characterisation front end for a list of images (characterise.py): records, gain resolution, groups,
     run-pooled dark charge (agmx_switch.prepare_run) where planned (pool=True; only the 'auto' chain uses it), and one
     process_image task per image. Returns (tasks [(path, out, kw)], records, skipped [(file, reason)])."""
@@ -1701,6 +1704,7 @@ def auto_tasks(imgs, out, kw, gain=None, gain_file=None, skip_start=0, log=print
     by_group = {}
     for t, rec in zip(tasks, [r for r in recs if r.get("process")]):
         by_group.setdefault(rec["group"]["value"], []).append((t, rec))
+    arrays_cache = {}                     # group -> {member index: calibrated arrays}, shared with the run-level mode
     for gkey, members in by_group.items():
         pooled_ext = sorted({int(e[3:]) for _, rec in members for e, c in rec["ccds"].items()
                              if (c.get("plan") or {}).get("fewe_pooled")})
@@ -1709,10 +1713,8 @@ def auto_tasks(imgs, out, kw, gain=None, gain_file=None, skip_start=0, log=print
         t1 = time.time()
         arrays = []
         for t, rec in members:
-            k = dict(t[2], outputs=[], write=False, keep_arrays=True, verbose=False, plots=False, save_fits=False)
-            k.pop("clusterer", None)
-            s = process_image(t[0], out, **k)
-            arrays.append(s)
+            arrays.append(_calibrated_arrays(t, out))
+        arrays_cache[gkey] = dict(enumerate(arrays))
         for n in pooled_ext:
             ext = f"EXT{n}"
             imgs_q, ok = [], True
@@ -1722,12 +1724,7 @@ def auto_tasks(imgs, out, kw, gain=None, gain_file=None, skip_start=0, log=print
                     ok = False
                     break
                 geo = rec["geometry"]["value"]
-                act = np.zeros(c["e_img"].shape, bool)
-                act[:geo.get("first_overscan_row", act.shape[0]), geo["first_active_col"]:geo["first_overscan_col"]] = True
-                valid = agmx_valid(c["e_img"].shape, act, geo["id_row_start"],
-                                   (int(geo.get("npbin", 1) or 1), int(geo.get("nsbin", 1) or 1)))
-                for col in (t[2].get("mask_cols") or {}).get(n, []):
-                    valid[:, col] = False
+                valid = _run_valid(c["e_img"].shape, geo, t, n)
                 imgs_q.append((np.where(valid, c["e_img"], 0.0), valid))
             if not ok or len({q.shape for q, _ in imgs_q}) != 1:
                 for t, rec in members:
@@ -1756,7 +1753,95 @@ def auto_tasks(imgs, out, kw, gain=None, gain_file=None, skip_start=0, log=print
                                 if kw.get("curve") else None))
                 t[2]["characterisation"] = CH.public(rec)
         log(f"  run pooling {len(members)} images, CCDs {pooled_ext} ({time.time() - t1:.1f} s)")
+    # ---- run-level crowded-mode decision (2026-12-06): one mode per run setting and CCD, from the median core fill
+    #      of up to RUN_MODE_MAX images, so that the images of one run are clustered alike (Fe-55 binned image 6 has a
+    #      median core fill of 0.097: per image, about half of a run went crowded and half standard)
+    if run_mode and os.environ.get("CICERO_RUN_MODE", "1") != "0":
+        for gkey, members in by_group.items():
+            run_mode_decision(members, out, arrays_cache.get(gkey, {}), log)
     return [tuple(t) for t in tasks], recs, skipped
+
+
+RUN_MODE_MAX = 8                          # images per run setting measured for the run-level crowded decision
+
+
+def _calibrated_arrays(t, out):
+    """process_image without outputs: the calibrated arrays (e_img per CCD) of one task"""
+    k = dict(t[2], outputs=[], write=False, keep_arrays=True, verbose=False, plots=False, save_fits=False)
+    k.pop("clusterer", None)
+    return process_image(t[0], out, **k)
+
+
+def _run_valid(shape, geo, t, n):
+    """A_GMX valid region of CCD n of a task from its characterisation geometry (+ masked first columns)"""
+    act = np.zeros(shape, bool)
+    act[:geo.get("first_overscan_row", shape[0]), geo["first_active_col"]:geo["first_overscan_col"]] = True
+    valid = agmx_valid(shape, act, geo["id_row_start"], (int(geo.get("npbin", 1) or 1), int(geo.get("nsbin", 1) or 1)))
+    for col in (t[2].get("mask_cols") or {}).get(n, []):
+        valid[:, col] = False
+    return valid
+
+
+def run_mode_decision(members, out, cache, log=print):
+    """median core fill / track fraction of each A_GMX CCD over up to RUN_MODE_MAX images of one run setting
+    (evenly spaced; pooling arrays reused), written to each member's plan['run_mode'] (characterise.decide_ccd then
+    uses them for the crowded switch instead of the image's own numbers). Runs of one image: nothing (per image)."""
+    import characterise as CH
+    import agent_methods as AM
+    import crowded as CR
+    if len(members) < 2:
+        return
+    exts = sorted({int(e[3:]) for _, rec in members for e, c in rec["ccds"].items()
+                   if (c.get("plan") or {}).get("process") and (c.get("plan") or {}).get("clusterer") == "agmx"})
+    if not exts:
+        return
+    t1 = time.time()
+    idx = sorted(set(np.linspace(0, len(members) - 1, min(RUN_MODE_MAX, len(members))).round().astype(int).tolist()))
+    fills = {n: [] for n in exts}
+    tfracs = {n: [] for n in exts}
+    for i in idx:
+        t, rec = members[i]
+        try:
+            s = cache[i] if i in cache else _calibrated_arrays(t, out)
+        except Exception as e:                           # noqa: BLE001  that image left out of the run decision
+            log(f"  run mode: {rec['stem']} not measured ({type(e).__name__}: {e})")
+            continue
+        geo = rec["geometry"]["value"]
+        for n in exts:
+            c = s["ccds"].get(f"EXT{n}", {})
+            if "e_img" not in c:
+                continue
+            valid = _run_valid(c["e_img"].shape, geo, t, n)
+            if not valid.any():
+                continue
+            Q = np.where(valid, c["e_img"], 0.0)
+            try:
+                bg = AM.background_map(Q, valid)
+            except Exception:                            # noqa: BLE001  as decide_ccd
+                bg = AM.simple_bg(Q, valid, float(AM.read_noise(Q, valid)))
+            f = float(CR.core_fill(Q, valid, bg))
+            fills[n].append(f)
+            tfracs[n].append(float(CR.track_fraction(Q, valid, bg)) if f >= CR.TRACK_FILL else 0.0)
+    summary = []
+    for n in exts:
+        if len(fills[n]) < 2:
+            continue
+        fm, tm = float(np.median(fills[n])), float(np.median(tfracs[n]))
+        on, why = CR.crowded_decision(fm, tm)
+        rm = dict(n_images=len(fills[n]), n_run=len(members), core_fill_median=fm, track_fraction_median=tm,
+                  core_fill_range=[float(min(fills[n])), float(max(fills[n]))], crowded="on" if on else "off",
+                  why=f"run median ({len(fills[n])} of {len(members)} images): " + why,
+                  hint=CR.dense_tracks_hint(fm, tm),
+                  note="measured on the linear-gain calibrated image (as run pooling)")
+        for t, rec in members:
+            c = rec["ccds"].get(f"EXT{n}")
+            if c and c.get("plan"):
+                c["plan"]["run_mode"] = rm
+        summary.append(f"EXT{n} {'crowded' if on else 'standard'} (fill {fm:.3f}, {min(fills[n]):.3f}-{max(fills[n]):.3f})")
+    for t, rec in members:
+        t[2]["characterisation"] = CH.public(rec)
+    if summary:
+        log(f"  run mode {len(idx)}/{len(members)} images: " + ", ".join(summary) + f" ({time.time() - t1:.1f} s)")
 
 
 def write_characterisation(out, recs, results):

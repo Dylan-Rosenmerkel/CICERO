@@ -930,6 +930,82 @@ class SitePages(unittest.TestCase):
         self.assertEqual(SP.f(2.5e-5), "2.50e-05")
 
 
+class GeometryFromData(unittest.TestCase):
+    """autoconfig.geometry_from_data: active columns from where the charge stops, for headers without them"""
+
+    @staticmethod
+    def _image(nrow=300, npre=8, nact=150, novr=16, nev=60, dc=0.02, gain=10.0, noise=0.2, seed=3):
+        import numpy as np
+        rng = np.random.default_rng(seed)
+        e = np.zeros((nrow, nact))
+        e += rng.poisson(dc, e.shape)
+        for _ in range(nev):                                 # 5x5 blobs of charge, anywhere in the active region
+            r, c = rng.integers(0, nrow - 5), rng.integers(0, nact - 5)
+            e[r:r + 5, c:c + 5] += rng.integers(1, 30, (5, 5))
+        full = np.zeros((nrow, npre + nact + novr))
+        full[:, npre:npre + nact] = e
+        return 1000.0 + gain * full + rng.normal(0, gain * noise, full.shape)
+
+    @staticmethod
+    def _hdul(datas):
+        from astropy.io import fits
+        return fits.HDUList([fits.PrimaryHDU()] + [fits.ImageHDU(d) for d in datas])
+
+    def setUp(self):
+        sys.path.insert(0, os.path.join(SW, "engine"))
+        import autoconfig_panaSKImg
+        self.A = autoconfig_panaSKImg
+
+    def test_edges_found(self):
+        hd = self._hdul([self._image(seed=s) for s in range(4)])
+        g = self.A.geometry_from_data(hd, 174)
+        self.assertEqual(g["first_overscan_col"], 158, g["note"])
+        self.assertEqual(g["first_active_col"], 8, g["note"])
+
+    def test_geometry_uses_data_without_header_keys(self):
+        hd = self._hdul([self._image(seed=s) for s in range(4)])
+        img = json.loads(self.A.REFERENCE_JSON)["input"]["image"]
+        args = self.A.parse_args(["x", "-o", os.devnull])
+        _, cfg, ncol, _ = self.A.geometry(hd[0].header, hd, img, args)
+        self.assertEqual((cfg["geometry_source"], cfg["n_cols_prescan"], cfg["ccd_cols"]), ("data", 8, 158))
+        args = self.A.parse_args(["x", "-o", os.devnull, "--ccd-cols", "100"])
+        _, cfg, _, _ = self.A.geometry(hd[0].header, hd, img, args)   # --ccd-cols still wins
+        self.assertEqual((cfg["geometry_source"], cfg["ccd_cols"]), ("--ccd-cols", 100))
+
+    def test_too_little_charge_keeps_reference(self):
+        hd = self._hdul([self._image(nrow=16, nev=1, dc=0.001, seed=s) for s in range(4)])
+        g = self.A.geometry_from_data(hd, 174)
+        self.assertIsNone(g["first_overscan_col"], g["note"])
+
+    def test_raw_width_not_used(self):
+        hd = self._hdul([self._image()])
+        g = self.A.geometry_from_data(hd, 50)                # width != NCOL: a skip-resolved file, not looked at
+        self.assertIsNone(g["first_overscan_col"])
+
+
+class GainPriorInCharacterisation(unittest.TestCase):
+    """--gain is the prior of the characterisation too (else a 10 ADU/e- CCD is called unresolved with the 1.31
+    reference prior and gets the threshold clusterer)"""
+
+    def test_gain_reaches_autoconfig(self):
+        sys.path.insert(0, os.path.join(SW, "engine"))
+        import characterise as CH
+        seen = []
+        orig = CH.characterise
+        CH.characterise = lambda p, out_dir, autoconfig_args, exts, skip_start: seen.append(list(autoconfig_args)) or {}
+        try:
+            CH.characterise_many(["a.fits"], None, gain="10")
+            CH.characterise_many(["a.fits"], None, gain="EXT1=10,EXT2=10.7")
+            CH.characterise_many(["a.fits"], None, gain="10", autoconfig_args=["--gain", "9"])
+            CH.characterise_many(["a.fits"], None)
+        finally:
+            CH.characterise = orig
+        self.assertEqual(seen[0], ["--gain", "10.0"])
+        self.assertEqual(seen[1], ["--gain", "EXT1=10.0,EXT2=10.7"])
+        self.assertEqual(seen[2], ["--gain", "9"])                     # explicit autoconfig --gain wins
+        self.assertEqual(seen[3], [])
+
+
 class FastPathsIdentical(unittest.TestCase):
     """The A_GMX / Bayes speed-ups (2026-12-02) give the same bits as the code they replace."""
 
