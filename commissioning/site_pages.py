@@ -1145,6 +1145,16 @@ if(location.hash.startsWith("#st_")){const d=document.getElementById(location.ha
          tabs(root, m, nav, p, counts), script, reviews=camp is not None)
 
 
+SITEBAR_CSS = """#sitebar nav.top{position:static;display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;padding:8px 16px;
+background:var(--panel);border-bottom:1px solid var(--line)}#sitebar a{color:var(--accent);text-decoration:none}#sitebar .home{font-weight:700}
+#sitebar .crumb{color:var(--muted)}#sitebar .crumb a,#sitebar .crumb b{color:var(--fg)}#sitebar .sw{display:inline-flex;align-items:center;gap:4px}
+#sitebar .arr{display:inline-block;border:1px solid var(--line);border-radius:6px;padding:0 8px;color:var(--fg);background:var(--bg)}
+#sitebar .arr.off{opacity:.35;pointer-events:none}#sitebar .right{margin-left:auto;display:flex;gap:12px;font-size:13px}
+#sitebar .tabs{display:flex;gap:4px;flex-wrap:wrap;padding:8px 16px 0}#sitebar .tabs a{border:1px solid var(--line);border-bottom:none;
+border-radius:8px 8px 0 0;padding:5px 12px;color:var(--fg);background:var(--bg)}#sitebar .tabs a.on{background:var(--accent);color:#fff;
+border-color:var(--accent)}#sitebar .tabs .tsep{width:14px}#sitebar .tabs a.off{opacity:.4;pointer-events:none}@media print{#sitebar{display:none}}"""
+
+
 def decorate_packet_pages(out, nav):
     """the trace and noise-spectrum pages (packet/, packet/phase<N>/): the site's top bar and tabs above them, so
     they look like the other pages and lead back to their phase"""

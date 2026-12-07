@@ -303,6 +303,18 @@ class PhaseSummaries(unittest.TestCase):
             if p not in sys.path:
                 sys.path.insert(0, p)
 
+    def test_trace_pages_get_the_site_bar(self):
+        import site_pages as SP
+        d = tempfile.mkdtemp()
+        os.makedirs(os.path.join(d, "packet"))
+        with open(os.path.join(d, "packet", "t.html"), "w") as fh:
+            fh.write("<html><body>x</body></html>")
+        nav = dict(mods=["DM22"], phases={"DM22": [1]}, topics={},
+                   packet={"DM22": [dict(phase=1, links=[("Trace", "t.html")])]})
+        SP.decorate_packet_pages(d, nav)
+        with open(os.path.join(d, "packet", "t.html")) as fh:
+            self.assertIn("<div id='sitebar'>", fh.read())
+
     def test_csv_trace(self):
         import inputs as IN
         import raw_data as RD
