@@ -123,6 +123,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+try:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import fastio as _fastio  # .fits.bz2 decompressed once (see engine/fastio.py)
+    _fastio.install()
+except ImportError:
+    pass
 import threading
 
 import numpy as np

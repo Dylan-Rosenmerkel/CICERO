@@ -84,6 +84,11 @@ for _d in ("commissioning", "clustering", "engine"):                   # engine 
         sys.path.remove(_d)
     sys.path.insert(0, _d)
 from naming import acm_id, image_stem  # noqa: E402  (standard library only)
+try:                                       # .fits.bz2 decompressed once per file, not once per extension
+    import fastio as _fastio
+    _fastio.install()
+except ImportError:                        # outside the environment (no astropy yet)
+    pass
 
 NEEDED_MODULES = ("numpy", "astropy", "scipy", "numba", "skimage", "matplotlib", "ROOT")
 INSIDE_FLAG = "RUN_CICERO_IN_ENV"
@@ -383,14 +388,15 @@ environment: numpy, astropy, scipy, numba, scikit-image, matplotlib, ROOT (the d
 
 
 PHASES = {   # --phase N: (what it is for, {option: value}); a step's own data (LED, full-array defects) needs its flag.
-    # Every phase: A_GMX clusters, g(n)-corrected cluster files, the Fe-55 composite on them, the defect maps (median
-    # composite images of the images of one size, column and pixel defects)
+    # Every phase: A_GMX clusters, the Fe-55 composite, the defect maps (median composite images of the images of one
+    # size, column and pixel defects); g(n)-corrected cluster files in phases 1 and 3 (phase 2: --gain-correction)
     1: ("basic tests of the modules: --clusterer agmx --gain-correction --composite --defect-map --tracks --correlated-noise "
         "--skip-variance --scan auto (--array-noise only when asked)",
         dict(clusterer="agmx", gain_correction="pooled", composite=True, defect_map=True, tracks=8, correlated_noise=True,
              skip_variance=True, scan="auto")),
-    2: ("dark current: --clusterer agmx --gain-correction --composite --defect-map --dc-series --scan time",
-        dict(clusterer="agmx", gain_correction="pooled", composite=True, defect_map=True, dc_series=True, scan="time")),
+    2: ("dark current: --clusterer agmx --composite --defect-map --dc-series --scan time (--gain-correction only "
+        "when asked)",
+        dict(clusterer="agmx", composite=True, defect_map=True, dc_series=True, scan="time")),
     3: ("optimisation for the science run: --clusterer agmx --gain-correction --composite --defect-map --scan auto --tracks",
         dict(clusterer="agmx", gain_correction="pooled", composite=True, defect_map=True, scan="auto", tracks=8)),
 }
@@ -929,11 +935,15 @@ def front_end(run, NP, images, base_kw):
     """characterisation of every image (engine/characterise.py) and one task (path to process, keyword arguments)
     per image. Returns (tasks, records)."""
     args = run.args
+    var_imgs = [f for f in images if os.path.basename(f).startswith(("var_", "std_"))]
+    images = [f for f in images if f not in var_imgs]        # skip-variance images: read by --skip-variance itself
     run.say(f"characterisation of {len(images)} image(s)")
     tasks, recs, skipped = NP.auto_tasks(images, run.out, base_kw, args.gain, args.gain_file, args.skip_start,
                                          log=lambda m: run.say(m.strip()), pool=args.clusterer == "auto",
-                                         run_mode=args.clusterer == "auto")
+                                         run_mode=args.clusterer == "auto" and not args.no_clusters)   # crowded
+                                                                                    # decision: clustering only
     lines = run.lines["front"]
+    skipped = [(f, "skip-variance image") for f in var_imgs] + list(skipped)
     for f, why in skipped:
         if args.skip_variance and os.path.basename(f).startswith(("var_", "std_")):
             lines.append(f"  {os.path.basename(f)}: skip-variance image, used by --skip-variance (not a charge image)")
@@ -1717,6 +1727,7 @@ def render_all(run, crit, mods_of, fresh, scope, refresh=False):
             srows += sr_
         return SR.overview(camp, srows, crit)
 
+    run.say("site pages (home, modules, phases, images, campaign)")
     tool_views, tool_lines = {}, []
     for t, fn in (("images", images), ("packet", packet), ("dc_series", dc_series), ("defects", defects), ("sr", sr)):
         if not has[t]:
@@ -1803,6 +1814,7 @@ def sequences_step(run, args, files):
 
 def main(argv=None):
     args = parse_args(argv)
+    os.environ["CICERO_JOBS"] = str(max(1, args.jobs or 1))    # characterisation: images in parallel
     phase_line = apply_phase(args, sys.argv[1:] if argv is None else list(argv))
     if args.serve:
         if args.input is not None:
@@ -1911,6 +1923,7 @@ def main(argv=None):
         pix_specs = [sp for sp in hist_specs if sp["kind"] == "pixels"]
         extra = dict(hist=pix_specs or None, tracks=args.tracks, illum=args.illumination or None, phase=args.phase)
         extra = {k: v for k, v in extra.items() if v}
+        run.say(f"fits + clusters of {len(tasks)} image(s)")
         final = process(run, NP, [(p, out, dict(kw, outputs=outputs(p, need[orig.get(p, p)][0]), plots=True),
                                    dict(need[orig.get(p, p)][0], **extra)) for p, _, kw in tasks])
         NP.write_characterisation(out, recs, [c["summary"] for c in final.values()])
@@ -1927,6 +1940,7 @@ def main(argv=None):
             if len(gc_dirs) == 2:
                 run.lines["gc"] += compare_gain_corrections(run, bconf, curves, gc_dirs)
         if args.composite and bconf:
+            run.say("Fe-55 composite")
             run.failed += [(n, "composite", "MakeComposite failed") for n in composite(run, bconf, gc_dirs)]
         if hist_specs and final:
             run.lines["comm"] += histograms(run, H, final, hist_specs, gc_dirs) + [""]
@@ -1959,6 +1973,7 @@ def main(argv=None):
         run.failed += [(n, "analysis", e) for n, e in af]
     if args.sequences:                                # decay-sequence / alpha analyses on all cluster files of the campaign
         run.lines["comm"] += sequences_step(run, args, files) + [""]
+    run.say("campaign ledger")
     run.camp.add_run(sys.argv, tools_now + (["packet"] if l0_pages else []), list(need), done,
                      [ln for k in ("raw", "front", "gc", "comp") for ln in run.lines[k]])
     run.camp.save()
@@ -1968,14 +1983,17 @@ def main(argv=None):
     scope = {t for t in tools_now if fresh.get(t) or need} | ({"images"} if need else set()) | \
         ({"packet"} if l0_pages else set())
     refresh = bool(args.refresh_all or args.criteria or args.reprocess)
+    run.say("records and run summary files")
     configs, rows, roots, tool_lines = render_all(run, crit, mods_of, fresh, scope, refresh)
     run.camp.save()
+    run.say("reviews + summary.txt")
     import reviews as RV
     review_lines = RV.refresh(out, args.reviews, log=run.say)
     summary(run, configs, rows, roots, tool_lines + [""] + review_lines + [""] + run.lines["comm"])
     if args.export_summary:
         import phase_summary as PS
         print("\n".join(PS.export(out, args.phase, log=run.say)))
+    run.say("end")
     print(f"\nresults: {out}   (open {os.path.join(out, 'index.html')})")
     url = None if args.no_review_helper else RV.ensure_helper(out, args.port, log=run.say)
     if url:

@@ -669,17 +669,30 @@ def psd_plot(t, out, title):
     plt.close(fig)
 
 
+def _l0_one(a):
+    """l0_report(*a), or the failure line (also in the worker processes)"""
+    try:
+        return l0_report(*a)
+    except Exception as e:                              # report and go on with the other traces
+        return [f"  {os.path.basename(a[0])}: FAILED ({type(e).__name__}: {e})"], {}
+
+
 def report_l0(paths, out_dir, html=True):
     """l0_report on every trace; returns summary lines."""
     lines = ["level-0 traces (decoded, checked and plotted; raw_levels/ = ccd_opt_ml's decoder and plots):"]
     empty = []
-    for p in sorted(paths):
-        try:
-            ls, info = l0_report(p, out_dir, html)
-            if info.get("empty"):
-                empty.append(os.path.basename(p))
-        except Exception as e:                          # report and go on with the other traces
-            ls = [f"  {os.path.basename(p)}: FAILED ({type(e).__name__}: {e})"]
+    todo = sorted(paths)
+    jobs = max(1, min(int(os.environ.get("CICERO_JOBS", "1") or 1), len(todo)))
+    if jobs > 1:                                        # traces in parallel (one process each; same output, same order)
+        import concurrent.futures as cf
+        from multiprocessing import get_context
+        with cf.ProcessPoolExecutor(jobs, mp_context=get_context("spawn")) as ex:
+            res = list(ex.map(_l0_one, [(p, out_dir, html) for p in todo]))
+    else:
+        res = [_l0_one((p, out_dir, html)) for p in todo]
+    for p, (ls, info) in zip(todo, res):
+        if info.get("empty"):
+            empty.append(os.path.basename(p))
         lines += ls
     if empty:
         lines.append(f"  no samples (channel not recorded in that acquisition; a trace of ch<k> is in .RJ45ADCDATA<k>): "

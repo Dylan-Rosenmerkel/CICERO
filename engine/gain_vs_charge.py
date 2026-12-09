@@ -102,6 +102,11 @@ for _p in ("commissioning", "clustering", "engine"):          # CICERO's own mod
     sys.path.insert(0, _p)
 
 from pair_energy import PANASKIMG_EV, pair_energy_eV, temperature_K
+try:
+    import fastio as _fastio  # .fits.bz2 decompressed once (see engine/fastio.py)
+    _fastio.install()
+except ImportError:
+    pass
 E_PER_E = pair_energy_eV()   # eV per electron for the corrected energies: epsilon(T), 3.7486 eV at the default 130 K
                              # (pair_energy.py); panaSKImg's own energies use PANASKIMG_EV = 3.74 eV
 BLOCK = 25              # rows per block for the clean-row test

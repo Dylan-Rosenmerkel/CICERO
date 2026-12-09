@@ -88,6 +88,11 @@ import gain_vs_charge as GVC          # noqa: E402  g(n)
 import naming                         # noqa: E402
 from pair_energy import PANASKIMG_EV, pair_energy_eV   # noqa: E402
 import native_kernels as K            # noqa: E402
+try:
+    import fastio as _fastio  # .fits.bz2 decompressed once (see engine/fastio.py)
+    _fastio.install()
+except ImportError:
+    pass
 
 VERSION = "CICERO-0.3 (2026-11-23)"
 EIGHT = np.ones((3, 3), bool)
@@ -790,10 +795,18 @@ def agmx_clusters(Q, valid, crowded="auto", crowded_shapes="on", fewe="off", few
         bg = None
     Qv = np.where(valid, Q, 0.0)
     if bg is None:
-        try:
-            bg = AD.AM.background_map(Qv, valid)
-        except Exception:
-            bg = None
+        if sigma is None:
+            sigma = AD.AM.read_noise(Qv, valid)
+        if AD.AM.PHYS_FIX and sigma >= 1.0 and os.environ.get("CICERO_FAST_BG", "1") != "0":
+            # not electron counting (read noise >= 1 e-, e.g. 1-skip images): adaptive_cluster takes the 'unmodelled'
+            # path on the read noise alone and does not use the background map for the clusters (as its own default,
+            # adaptive_cluster bg=None); the full map's pooled comb fits of every row cost ~140 s per 1600x6300 CCD
+            bg = AD.AM.simple_bg(Qv, valid, sigma)
+        else:
+            try:
+                bg = AD.AM.background_map(Qv, valid)
+            except Exception:
+                bg = None
     cl, info = AD.adaptive_cluster(Qv, valid, bg, sigma=sigma, engine="gmx", return_pixels=True, return_info=True,
                                    crowded=crowded, crowded_shapes=crowded_shapes, fewe=fewe, fewe_lam=fewe_lam,
                                    fewe_RN=fewe_RN, binning=binning, fewe_threshold=fewe_threshold, fewe_nm=fewe_nm,

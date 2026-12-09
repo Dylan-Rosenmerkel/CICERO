@@ -48,7 +48,7 @@ run_CICERO phase3.txt --phase 3 --campaign ~/comm/LSM2026                       
 | flag | for | switches on |
 |---|---|---|
 | `--phase 1` | basic tests of the modules: level-0 traces, PSD traces, first images | A_GMX clusters, g(n) correction, Fe-55 composite, defect maps, `--tracks`, `--correlated-noise`, `--skip-variance`, `--scan auto` |
-| `--phase 2` | dark current: exposure series, continuous readout | A_GMX clusters, g(n) correction, Fe-55 composite, defect maps, `--dc-series`, `--scan time` |
+| `--phase 2` | dark current: exposure series, continuous readout | A_GMX clusters, Fe-55 composite, defect maps, `--dc-series`, `--scan time` (`--gain-correction` only when given) |
 | `--phase 3` | optimisation for the science run: binning, skips, voltages | A_GMX clusters, g(n) correction, Fe-55 composite, defect maps, `--scan auto`, `--tracks` |
 
 - **INPUT can be a data folder.** CICERO searches it and its subfolders. It takes:

@@ -66,6 +66,11 @@ for _p in ("commissioning", "clustering", "engine"):          # CICERO's own mod
     sys.path.insert(0, _p)
 import autoconfig_panaSKImg as A      # noqa: E402
 import naming                         # noqa: E402
+try:
+    import fastio as _fastio  # .fits.bz2 decompressed once (see engine/fastio.py)
+    _fastio.install()
+except ImportError:
+    pass
 
 VERSION = "characterise-0.1 (2026-11-11)"
 SKIP_KEYS = ("NDCM", "NSAMP", "NSKIPS", "ANSAMP", "NDCMS")
@@ -666,6 +671,17 @@ def characterise(path, out_dir=None, autoconfig_args=(), exts=None, skip_start=0
     return rec
 
 
+def _characterise_one(a):
+    """characterise(*a), or the failure record of that file (also used by the worker processes)"""
+    p = a[0]
+    try:
+        return characterise(*a)
+    except Exception as e:                                    # noqa: BLE001  reported per file
+        import traceback
+        return dict(file=p, stem=naming.image_stem(p), process=False,
+                    reason=f"characterisation failed: {type(e).__name__}: {e}", traceback=traceback.format_exc())
+
+
 def characterise_many(paths, out_dir=None, gain=None, gain_file=None, autoconfig_args=(), exts=None, curve=None,
                       skip_start=0):
     """records of all files, gains resolved across the run settings, chain plans. Returns (records, groups)."""
@@ -679,14 +695,15 @@ def characterise_many(paths, out_dir=None, gain=None, gain_file=None, autoconfig
         # 0.3) and gets the threshold clusterer instead of A_GMX.
         autoconfig_args += ["--gain", str(garg["*"]) if "*" in garg else
                             ",".join(f"{k}={v}" for k, v in garg.items())]
-    for p in paths:
-        try:
-            recs.append(characterise(p, out_dir, autoconfig_args, exts, skip_start))
-        except Exception as e:                                # noqa: BLE001  reported per file
-            import traceback
-            recs.append(dict(file=p, stem=naming.image_stem(p), process=False,
-                             reason=f"characterisation failed: {type(e).__name__}: {e}",
-                             traceback=traceback.format_exc()))
+    jobs = max(1, min(int(os.environ.get("CICERO_JOBS", "1") or 1), len(paths)))
+    if jobs > 1:
+        # one process per image (spawn, as the rest of CICERO): the records are the same as one by one, in input order
+        import concurrent.futures as cf
+        from multiprocessing import get_context
+        with cf.ProcessPoolExecutor(jobs, mp_context=get_context("spawn")) as ex:
+            recs = list(ex.map(_characterise_one, [(p, out_dir, autoconfig_args, exts, skip_start) for p in paths]))
+    else:
+        recs = [_characterise_one((p, out_dir, autoconfig_args, exts, skip_start)) for p in paths]
     ok = [r for r in recs if r.get("process")]
     resolve_gains(ok, gain, gain_file)
     groups = {}

@@ -38,7 +38,7 @@ import math
 import os
 import re
 import sys
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
 
 import numpy as np
@@ -118,15 +118,18 @@ def background(img, act, size=(3, 31)):
     return ndimage.median_filter(x, size=size, mode="nearest")
 
 
-def find_defects(comp, noise, subs, geo, nsig=5.0):
+def find_defects(comp, noise, subs, geo, nsig=5.0, pool=None, quiet=True):
     """Defects of one CCD on its composite median comp [ADU] (noise [ADU]; subs: the pedestal-subtracted images).
-    Returns (mask uint8 with codes 1..4 = TYPES, rows of the log, info: threshold, occupancies, k needed)."""
+    Returns (mask uint8 with codes 1..4 = TYPES, rows of the log, info: threshold, occupancies, k needed).
+    pool: an executor for the running-median backgrounds (scipy's filter releases the GIL: threads run them in
+    parallel); quiet=False when the caller already redirects stdout (redirect_stdout is not thread safe)."""
+    from contextlib import nullcontext
     from scipy import ndimage
     h, w = comp.shape
     a0, a1 = geo["prescan"], min(geo["overscan_start"], w)
     mask = np.zeros((h, w), np.uint8)
     rows = []
-    with redirect_stdout(io.StringIO()):
+    with (redirect_stdout(io.StringIO()) if quiet else nullcontext()):
         high, low, traps, idx = I4.find_col_traps(comp)
     colmed = np.ma.median(np.ma.masked_invalid(comp[:, a0:a1]), axis=0).filled(np.nan)
 
@@ -177,11 +180,12 @@ def find_defects(comp, noise, subs, geo, nsig=5.0):
         # persistent local excess: the composite minus its local level (running median: follows dark-charge or
         # light gradients) above 5 x the spread of that residual over the active area, and above the local level of
         # its image by as much in >= k images, k from the images' occupancies (persistence_needed): not events
-        bg = background(comp, act)
+        mp = pool.map if pool is not None else map         # each image minus its local level (the levels are not kept)
+        bg, *r_img = mp(lambda ix: background(ix[1], act) if ix[0] == 0 else ix[1] - background(ix[1], act),
+                        enumerate([comp, *subs]))
         res = comp - bg
         spread = 1.4826 * float(np.nanmedian(np.abs(res[act] - np.nanmedian(res[act]))))
         thr = nsig * max(spread, noise if noise and np.isfinite(noise) else 0.0, 1e-6)
-        r_img = [s - background(s, act) for s in subs]
         npix = int(act.sum())
 
         def persistent(sign):            # pixels beyond L x thr in >= k_L images for some level L; the rule per level
@@ -261,21 +265,26 @@ def run(images, out_dir, mods_of, autoconfig_args=(), log=print, nsig=5.0, redo=
     from astropy.io import fits
     base = os.path.join(out_dir, "defects")
     os.makedirs(base, exist_ok=True)
+    try:
+        import fastio as FIO
+    except ImportError:
+        FIO = None
+    jobs = max(1, int(os.environ.get("CICERO_JOBS", "1") or 1))
     groups = {}
-    for p in images:
-        geo, h0 = set_geometry(p, autoconfig_args)
-        acm = h0.get("ACMID") or PR.acm_of(p)
-        hd = fits.getheader(p, 1)                         # images of the same size and binning go together,
+    for p in images:                                      # headers only (the data are read for the groups made)
+        try:
+            h0, hd = FIO.read_headers(p, 2)
+        except Exception:
+            h0, hd = fits.getheader(p, 0), fits.getheader(p, 1)
+        acm = h0.get("ACMID") or PR.acm_of(p)             # images of the same size and binning go together,
         size = f"{hd['NAXIS2']}x{hd['NAXIS1']}_{h0.get('NPBIN', 1) or 1}x{h0.get('NSBIN', 1) or 1}"   # whatever their type
-        groups.setdefault((int(acm) if acm else 0, size), []).append((p, geo, h0))
+        groups.setdefault((int(acm) if acm else 0, size), []).append((p, None, h0))
     lines = [f"defect maps (--defect-map; images grouped by ACM, size and binning; group script Image_4 + "
              f"defect log; {base}/):"]
     for (acm, itype), items in sorted(groups.items()):
         files = [p for p, _, _ in items]
         kinds = sorted({image_type(p, h) for p, _, h in items})
-        geo, h0 = items[0][1], items[0][2]
-        from astropy.io import fits as _f
-        apply_geometry(geo, _f.getdata(files[0], 1).shape[0])
+        h0 = items[0][2]
         module = mods_of(acm, None, None)
         name = f"{module}_ACM{acm}_{itype}" if not module.startswith("ACM") else f"ACM{acm}_{itype}"
         if len(files) < min_images:                         # too few for a composite that tells defects from events
@@ -289,6 +298,23 @@ def run(images, out_dir, mods_of, autoconfig_args=(), log=print, nsig=5.0, redo=
         if redo is not None and not any(p in redo for p in files) and os.path.exists(os.path.join(base, name, "group.json")):
             lines.append(f"  {name}: {len(files)} image(s), no new image: kept")
             continue
+        held = FIO.hold(files, jobs) if FIO is not None else nullcontext()
+        held.__enter__()                                   # the group's images decompressed once, in parallel
+        try:
+            lines += _group(files, items, kinds, h0, acm, itype, module, name, base, autoconfig_args, log, nsig, jobs)
+        finally:
+            held.__exit__(None, None, None)
+    return lines
+
+
+def _group(files, items, kinds, h0, acm, itype, module, name, base, autoconfig_args, log, nsig, jobs):
+    """one defect-map group (run): Image_4, composites, defects per CCD, page; returns its summary lines"""
+    import packet_report as PR
+    from astropy.io import fits
+    from contextlib import nullcontext
+    lines = []
+    geo, _ = set_geometry(files[0], autoconfig_args)       # geometry of the group (same size and binning)
+    if True:
         d = os.path.join(base, name)
         os.makedirs(d, exist_ok=True)
         log(f"  defects {name}: {len(files)} image(s)")
@@ -298,7 +324,6 @@ def run(images, out_dir, mods_of, autoconfig_args=(), log=print, nsig=5.0, redo=
         script_note = None if has_ovs else ("no overscan in these images: Image_4 ran with its pedestal (row "
                                             "median) and noise from the active region (noise includes the dark charge); "
                                             "CTI X / Y n/a")
-        from contextlib import nullcontext
         try:
             t_img = float(h0.get("EXPOSURE", 0) or 0)
             try:
@@ -329,6 +354,11 @@ def run(images, out_dir, mods_of, autoconfig_args=(), log=print, nsig=5.0, redo=
                                 subs[ch].append(I4.subtract_pedestal(raw))
                             else:                          # no overscan: median of the active region per row
                                 subs[ch].append(raw - np.median(raw[:, geo["prescan"]:], axis=1, keepdims=True))
+                try:                                       # read: the decompressed files are no longer needed
+                    import fastio
+                    fastio.release(files)
+                except ImportError:
+                    pass
                 comps = [np.median(np.stack(s), axis=0) for s in subs]
                 if has_ovs:
                     noises = [round(float(np.median([I4.robust_noise_from_overscan(x, geo["overscan_start"]) for x in s])), 1) for s in subs]
@@ -337,15 +367,22 @@ def run(images, out_dir, mods_of, autoconfig_args=(), log=print, nsig=5.0, redo=
                                                      for x in s])), 2) for s in subs]
         except Exception as e:                             # report and go on with the other groups
             lines.append(f"  {name}: FAILED ({type(e).__name__}: {e})")
-            continue
+            return lines
         tabs = [dict(id="map", label="Defect map", kind="defects", per={}, logs={})]     # one viewer, the CCDs as frames
         ccd_list = []
         csv_rows = []
         group_ccds = []
+        import concurrent.futures as cf
+        import warnings
+        with cf.ThreadPoolExecutor(jobs) as bgpool, cf.ThreadPoolExecutor(min(nch, max(1, jobs))) as chpool, \
+                warnings.catch_warnings(), redirect_stdout(io.StringIO()):   # CCDs in parallel (numpy / scipy
+            found = list(chpool.map(lambda ch: find_defects(comps[ch], float(noises[ch]), subs[ch], geo, nsig,   # release
+                                                            pool=bgpool, quiet=False), range(nch)))     # the GIL)
         for ch in range(nch):
             ext = ch + 1
             ccd = h0.get(f"CH{ch}") or f"ch{ch}"
-            mask, rows, finfo = find_defects(comps[ch], float(noises[ch]), subs[ch], geo, nsig)
+            mask, rows, finfo = found[ch]
+            found[ch] = None
             occ_txt = ", ".join(f"{100 * o:.2g} %" for o in finfo["occ"])
             def rule_txt(rule, s, sgn):  # the loosest level for each number of images, plus the best band
                 first = {}
