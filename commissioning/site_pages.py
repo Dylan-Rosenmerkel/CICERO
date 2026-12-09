@@ -94,7 +94,7 @@ def image_entry(rec, mods_of, camp):
     ro = (t1 - t0).total_seconds() if t0 and t1 else None
     p = dict(nrow=m.get("NROW"), ncol=m.get("NCOL"), npbin=int(m.get("NPBIN", 1) or 1), nsbin=int(m.get("NSBIN", 1) or 1),
              ndcm=m.get("NDCM", m.get("NSKIPS")), exposure=_num(m.get("EXPOSURE")) or 0.0, readout=ro,
-             ndcmpre=m.get("NDCMPRE"))
+             ndcmpre=m.get("NDCMPRE"), physrow=_num(m.get("PHYSROW")))
     try:
         ds = camp.dataset(rec["path"], "images") if hasattr(camp, "dataset") else None
     except Exception:
@@ -827,6 +827,40 @@ def _dec(e):
     return np.frombuffer(raw, {"u1": np.uint8, "f4": "<f4", "f8": "<f8"}[e["dtype"]])
 
 
+def _runs(mask):
+    """[(start, end)] of the True runs of a boolean array"""
+    m = np.asarray(mask, bool)
+    if not m.size:
+        return []
+    d = np.diff(m.astype(np.int8))
+    st, en = list(np.where(d == 1)[0] + 1), list(np.where(d == -1)[0] + 1)
+    if m[0]:
+        st.insert(0, 0)
+    if m[-1]:
+        en.append(m.size)
+    return list(zip(st, en))
+
+
+def skip_zoom(rd, ru, n=6):
+    """the first n skips of the trace (the first pixel read): (i0, i1, rd runs, ru runs, skips shown), the runs as
+    (start, end) sample indices relative to i0; a margin of half a skip cycle on both sides. None without RD / RU
+    windows. The readout starts well after the trace does (~8 ms in the 2026 demo traces), so the first milliseconds
+    of a trace hold no skip."""
+    rdr, rur = _runs(rd), _runs(ru)
+    if not rdr or not rur:
+        return None
+    r0 = rdr[0][0]
+    after = [r for r in rur if r[0] > r0]
+    if not after:
+        return None
+    k = min(n, len(after))
+    period = (rdr[1][0] - rdr[0][0]) if len(rdr) > 1 else (after[0][1] - r0)
+    i0 = max(0, r0 - period // 2)
+    i1 = min(len(rd), after[k - 1][1] + period // 2)
+    rel = lambda rr: [[int(a - i0), int(b - i0)] for a, b in rr if b > i0 and a < i1]
+    return i0, i1, rel(rdr), rel(rur), k
+
+
 def trace_stills(camp, prows, nbin=700, t_us=2500.0):
     """small arrays of each extension's trace and PSD trace for the PDF: {ext: dict(trace=dict(t, mn, mx, rd, ru, file),
     psd=dict(f, a, sigma, sigma_cds, file))} - the trace: min / max of the first 2.5 ms per bin and the mean of its
@@ -866,6 +900,11 @@ def trace_stills(camp, prows, nbin=700, t_us=2500.0):
                             return [round(float(a / b), 1) if b else None for a, b in zip(sm, c)]
                         out.setdefault(e, {})["trace"] = dict(t=round(k * res["dt_us"], 1), mn=[float(x) for x in mn],
                                                               mx=[float(x) for x in mx], rd=mean_of(rd), ru=mean_of(ru), file=n)
+                        z = skip_zoom(_dec(res["rd"]).astype(bool), _dec(res["ru"]).astype(bool))
+                        if z:                        # the first skips at full resolution (every sample)
+                            i0, i1, zrd, zru, nk = z
+                            out[e]["zoom"] = dict(t0=round(i0 * res["dt_us"], 2), dt=res["dt_us"], v=[int(x) for x in v[i0:i1]],
+                                                  rd=zrd, ru=zru, n=nk, file=n)
                 except Exception:                    # an old or damaged record: that plot is left out of the PDF
                     continue
     return out
@@ -1106,6 +1145,16 @@ function quadTrace(e,d,k){k=k||1;const F=frame(e,k,Math.round(240*Math.min(k,1.3
  for(const v of [lo,(lo+hi)/2,hi])s+=`<text x="${L-4}" y="${Y(v)+4*k}" font-size="${10*k}" text-anchor="end">${Math.round(v)}</text>`;
  return s+`<text x="${(L+W-R)/2}" y="${H-6}" font-size="${11*k}" text-anchor="middle">time [µs] (first ${Math.round(d.t)} µs)</text><text transform="translate(13 ${(T+H-B)/2}) rotate(-90)" font-size="${11*k}" text-anchor="middle">ADC value [ADU]</text>`
   +`<text x="${W-R-6}" y="${T+14*k}" font-size="${10*k}" text-anchor="end"><tspan fill="#cd853f">● pedestal (RD)</tspan> <tspan fill="#228b22">● signal (RU)</tspan></text></svg>`;}
+function quadZoom(e,d,k){k=k||1;const F=frame(e,k,Math.round(240*Math.min(k,1.35))),{W,H,L,R,T,B}=F;let s=F.s;
+ if(!d)return s+`<text x="${W/2}" y="${H/2}" font-size="${13*k}" text-anchor="middle" fill="#666">no trace</text></svg>`;
+ const n=d.v.length,lo=Math.min(...d.v),hi=Math.max(...d.v),X=i=>L+i/n*(W-L-R),Y=v=>H-B-(v-lo)/((hi-lo)||1)*(H-T-B);
+ for(const [arr,c] of [[d.rd,"#cd853f"],[d.ru,"#228b22"]])for(const [a,b] of arr)s+=`<rect x="${X(a)}" y="${T}" width="${Math.max(X(b)-X(a),.5)}" height="${H-T-B}" fill="${c}" opacity=".22"/>`;
+ let pth="";const st=Math.max(1,Math.floor(n/1500));for(let i=0;i<n;i+=st)pth+=(i?"L":"M")+X(i).toFixed(1)+" "+Y(d.v[i]).toFixed(1);
+ s+=`<rect x="${L}" y="${T}" width="${W-L-R}" height="${H-T-B}" fill="none" stroke="#000"/><path d="${pth}" fill="none" stroke="#333" stroke-width=".8"/>`;
+ const span=n*d.dt,nk=nice(span);for(const t of nk.ticks)if(t<=span)s+=`<text x="${L+t/span*(W-L-R)}" y="${H-B+14*k}" font-size="${11*k}" text-anchor="middle">${+(d.t0+t).toPrecision(6)}</text>`;
+ for(const v of [lo,(lo+hi)/2,hi])s+=`<text x="${L-4}" y="${Y(v)+4*k}" font-size="${10*k}" text-anchor="end">${Math.round(v)}</text>`;
+ return s+`<text x="${(L+W-R)/2}" y="${H-6}" font-size="${11*k}" text-anchor="middle">time [µs] (the first ${d.n} skips, every sample)</text><text transform="translate(13 ${(T+H-B)/2}) rotate(-90)" font-size="${11*k}" text-anchor="middle">ADC value [ADU]</text>`
+  +`<text x="${W-R-6}" y="${T+14*k}" font-size="${10*k}" text-anchor="end"><tspan fill="#cd853f">■ pedestal (RD)</tspan> <tspan fill="#228b22">■ signal (RU)</tspan></text></svg>`;}
 function quadPsd(e,d,k){k=k||1;const F=frame(e,k,Math.round(240*Math.min(k,1.35))),{W,H,L,R,T,B}=F;let s=F.s;
  if(!d)return s+`<text x="${W/2}" y="${H/2}" font-size="${13*k}" text-anchor="middle" fill="#666">no PSD trace</text></svg>`;
  const fa=d.f.map((f_,i)=>[f_,d.a[i]]).filter(q=>q[0]>0&&q[1]>0),lf0=Math.log10(fa[0][0]),lf1=Math.log10(fa[fa.length-1][0]),la=fa.map(q=>Math.log10(q[1])),a0=Math.floor(Math.min(...la)),a1=Math.ceil(Math.max(...la));
@@ -1128,6 +1177,7 @@ function buildPdf(){const ts=+getComputedStyle(document.documentElement).getProp
   +(()=>{const d=diff(r);return `<h3>${esc(r.stem)}: header values that differ from the main header</h3>`+(r===ref?`<div>this image is the main header</div>`:d.length?`<div class="${hcls}">${d.map(([k,v,o])=>`<div><b>${esc(k)}</b> = ${v==null?"(missing)":esc(v)} <span class="w">(main: ${o==null?"–":esc(o)})</span></div>`).join("")}</div>`:`<div>none: the same as the main header</div>`);})()+`</section>`;first=false;}
  const SX=SD.stills||{};
  if(EX.some(e=>SX[e]&&SX[e].trace)){s+=`<section class="pp${first?" first":""}"><h2>Traces</h2><div class="quad">${EX.map(e=>quadTrace(e,(SX[e]||{}).trace,ts)).join("")}</div><div class="nz">${EX.filter(e=>SX[e]&&SX[e].trace).map(e=>`${e}: ${esc(SX[e].trace.file)}`).join(" · ")}</div></section>`;first=false;}
+ if(EX.some(e=>SX[e]&&SX[e].zoom)){s+=`<section class="pp${first?" first":""}"><h2>Traces: the first skips</h2><div class="quad">${EX.map(e=>quadZoom(e,(SX[e]||{}).zoom,ts)).join("")}</div><div class="nz">the first skips of the first pixel read, every sample; shaded: the pedestal (RD) and signal (RU) windows</div></section>`;first=false;}
  if(EX.some(e=>SX[e]&&SX[e].psd)){s+=`<section class="pp${first?" first":""}"><h2>PSD</h2><div class="quad">${EX.map(e=>quadPsd(e,(SX[e]||{}).psd,ts)).join("")}</div><div class="nz">${EX.filter(e=>SX[e]&&SX[e].psd).map(e=>`${e}: ${esc(SX[e].psd.file)}`).join(" · ")}</div></section>`;first=false;}
  if(SD.noise.length)s+=`<section class="pp${first?" first":""}"><h2>Noise</h2>${SD.noise.map(l=>`<div class="cm">${esc(l)}</div>`).join("")}</section>`;
  const st=k=>{const q=rs.filter(r=>(r.target||{}).page==="summary"&&(r.target||{}).tab===k&&["approved","concern","rejected"].includes(r.status));return q.length?(q[q.length-1].status==="approved"?"YES":"NO"):"not checked";};
@@ -1143,6 +1193,17 @@ if(location.hash.startsWith("#st_")){const d=document.getElementById(location.ha
     page(os.path.join(out, "modules", f"{safe(m)}_phase{p}.html"), f"{m} · {PHASES[p]} · CICERO", f"<style>{css}</style>" + body, root,
          topbar(root, [("Home", f"{root}index.html"), (m, f"{safe(m)}.html"), (ph, None)], m, nav, "phase", p),
          tabs(root, m, nav, p, counts), script, reviews=camp is not None)
+
+
+# top bar of the trace / noise-spectrum pages (definition lost in 88ea842; restored)
+SITEBAR_CSS = """#sitebar nav.top{position:static;display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;padding:8px 16px;
+background:var(--panel);border-bottom:1px solid var(--line)}#sitebar a{color:var(--accent);text-decoration:none}#sitebar .home{font-weight:700}
+#sitebar .crumb{color:var(--muted)}#sitebar .crumb a,#sitebar .crumb b{color:var(--fg)}#sitebar .sw{display:inline-flex;align-items:center;gap:4px}
+#sitebar .arr{display:inline-block;border:1px solid var(--line);border-radius:6px;padding:0 8px;color:var(--fg);background:var(--bg)}
+#sitebar .arr.off{opacity:.35;pointer-events:none}#sitebar .right{margin-left:auto;display:flex;gap:12px;font-size:13px}
+#sitebar .tabs{display:flex;gap:4px;flex-wrap:wrap;padding:8px 16px 0}#sitebar .tabs a{border:1px solid var(--line);border-bottom:none;
+border-radius:8px 8px 0 0;padding:5px 12px;color:var(--fg);background:var(--bg)}#sitebar .tabs a.on{background:var(--accent);color:#fff;
+border-color:var(--accent)}#sitebar .tabs .tsep{width:14px}#sitebar .tabs a.off{opacity:.4;pointer-events:none}@media print{#sitebar{display:none}}"""
 
 
 def decorate_packet_pages(out, nav):

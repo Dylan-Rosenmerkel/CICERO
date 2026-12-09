@@ -128,6 +128,11 @@ simple_bg = AM.simple_bg
 
 # physics fixes of the 2026-10-25 audit (docs/aGMX, section 'Physics audit'); AGMX_PHYS_FIXES=0 restores the earlier behaviour
 PHYS_FIX = os.environ.get("AGMX_PHYS_FIXES", "1") != "0"
+# residual-pass seeds farther than this [px] from a fitted cloud must pass the Poisson dark-charge test also when
+# electrons are not resolved (read noise >= 0.35 e-); -1 = old behaviour (no Poisson test there). 2026-12-07
+RES_POISSON_FAR = float(os.environ.get("AGMX_RES_POISSON_FAR", "5"))
+# seeds where electrons are not resolved also pass with the seed pixel alone (1x1 Poisson test); 0 = off. 2026-12-08
+SEED_1PX = os.environ.get("AGMX_SEED_1PX", "1") != "0"
 
 
 def detection_bg(Qc, valid, bg, half=30, lam_grid=np.geomspace(1e-6, 0.9, 400), mode="conservative"):
@@ -239,12 +244,14 @@ def _local_max(T, valid, size):
     return ndimage.maximum_filter(np.where(valid, T, -np.inf), size=size, mode="constant", cval=-np.inf)
 
 
-def poisson_keep(Q, valid, bg, py, px, nsig):
-    """MFD+G's Poisson calibration of candidates (exact Poisson tail of the 3x3 / 5x5 box sum)."""
+def poisson_keep(Q, valid, bg, py, px, nsig, one_px=False):
+    """MFD+G's Poisson calibration of candidates (exact Poisson tail of the 3x3 / 5x5 box sum). one_px: also the
+    seed pixel alone (1x1 box). Used when electrons are not resolved (read noise >= 0.35 e-): there the 2-sigma
+    read-noise allowance of a 3x3 box (~3 e- at 0.5 e-) rejects real single-pixel 4-5 e- deposits (2026-12-08)."""
     p_thr = stats.norm.sf(nsig)
     keep = np.zeros(py.size, bool)
     R0 = np.where(valid, Q - bg.o, 0.0)
-    for size in (3, 5):
+    for size in ((1, 3, 5) if one_px else (3, 5)):
         S = ndimage.uniform_filter(R0, size, mode="constant")[py, px] * size * size
         L = ndimage.uniform_filter(np.where(valid, bg.lam, 0.0), size, mode="constant")[py, px] * size * size
         sn = np.sqrt(ndimage.uniform_filter(np.where(valid, bg.s2, 0.0), size, mode="constant")[py, px] * size * size)
@@ -767,7 +774,7 @@ def island_arbitration(lab, mix, R, V, Mimg, island, valid, eps, island_max=4000
     return lab, dec
 
 
-def scale_space_seeds(T, scales, Qc, valid, bg, nsig, min_sep=2.0):
+def scale_space_seeds(T, scales, Qc, valid, bg, nsig, min_sep=2.0, one_px=False):
     """Seeds from the local maxima (5x5) of EACH matched-filter scale, finest scale first: a coarser-scale maximum
     is kept only if no finer seed lies within max(min_sep, 1.5 s) (so two close X-rays give two seeds, not one
     seed at the blend centre of the coarse scale; a lone diffuse X-ray gives one)."""
@@ -778,7 +785,7 @@ def scale_space_seeds(T, scales, Qc, valid, bg, nsig, min_sep=2.0):
         py, px = np.nonzero(pk)
         if py.size == 0:
             continue
-        keep = poisson_keep(Qc, valid, bg, py, px, nsig)
+        keep = poisson_keep(Qc, valid, bg, py, px, nsig, one_px=one_px)
         py, px = py[keep], px[keep]
         o = np.argsort(-Tk[py, px]); py, px = py[o], px[o]
         r = max(min_sep, 1.5 * s)
@@ -851,6 +858,7 @@ def general_cluster(Q, valid, bg=None, scales=(0.5, 1.0, 1.5, 2.5), nsig=5.0, ns
     # electrons per fit cell); every few-electron test uses at least the lam implied by the measured rate of
     # single-electron pixels (energies keep the fitted background)
     bg_det = detection_bg(Qc, valid, bg) if (PHYS_FIX and counting) else bg
+    one_px = SEED_1PX and not counting          # 1x1 Poisson test of seeds where electrons are not resolved
     if mix0 is None:
         # 1. seeds
         T = mf_maps(R, np.where(valid, bg.var, 0.0), scales)
@@ -858,11 +866,11 @@ def general_cluster(Q, valid, bg=None, scales=(0.5, 1.0, 1.5, 2.5), nsig=5.0, ns
             Tm = T.max(0); bk = T.argmax(0)
             pk = (Tm == _local_max(Tm, valid, 5)) & (Tm > nsig) & valid
             py, px = np.nonzero(pk)
-            keep = poisson_keep(Qc, valid, bg_det, py, px, nsig)
+            keep = poisson_keep(Qc, valid, bg_det, py, px, nsig, one_px=one_px)
             py, px = py[keep], px[keep]
             s0 = np.asarray(scales)[bk[py, px]]
         else:
-            py, px, s0 = scale_space_seeds(T, scales, Qc, valid, bg_det, nsig)
+            py, px, s0 = scale_space_seeds(T, scales, Qc, valid, bg_det, nsig, one_px=one_px)
         A0 = np.maximum(R[py, px] * 2 * np.pi * (s0 ** 2 + PIX), 1.0)
         mix = Mix(A0, np.c_[py, px].astype(float), np.c_[s0 ** 2, s0 ** 2, np.zeros_like(s0)])
     if mix0 is not None:
@@ -880,7 +888,17 @@ def general_cluster(Q, valid, bg=None, scales=(0.5, 1.0, 1.5, 2.5), nsig=5.0, ns
             qy, qx = np.nonzero(pk2)
             if qy.size:
                 # the residual plus the full background (o + lam): poisson_keep removes o and tests against Poisson(lam)
-                k2 = poisson_keep(np.where(valid, Rr + bg.mean, 0.0), valid, bg_det, qy, qx, nsig) if counting else np.ones(qy.size, bool)
+                k2 = poisson_keep(np.where(valid, Rr + bg.mean, 0.0), valid, bg_det, qy, qx, nsig, one_px=one_px)
+                if not counting:
+                    # read noise >= 0.35 e-: the Gaussian matched filter alone lets single pixels with 3+ dark electrons
+                    # through (1 h MINER sims at 0.1 e-/pix: 409 noise clusters, 34 px median from any real charge). Seeds
+                    # far from every fitted cloud must pass the Poisson test; seeds near a cloud (pieces of a real
+                    # event) keep the old rule. RES_POISSON_FAR < 0 restores the old behaviour everywhere.
+                    if RES_POISSON_FAR < 0:
+                        k2 = np.ones(qy.size, bool)
+                    elif len(mix):
+                        dn, _ = cKDTree(mix.mu).query(np.c_[qy, qx])
+                        k2 = k2 | (dn <= RES_POISSON_FAR)
                 qy, qx = qy[k2], qx[k2]
                 d, _ = cKDTree(mix.mu).query(np.c_[qy, qx]) if len(mix) else (np.full(qy.size, 9.0), None)
                 new = d > 1.0

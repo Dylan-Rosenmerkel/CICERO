@@ -897,7 +897,9 @@ def measure_dark_current(xga, xo, off, g, nrows, args):
     row_end = max(row_end, min(args.min_rows, nrows))
 
     # electron-count histogram of the pixels that go into the fit
-    e_fit = np.concatenate([e for e in e_rows[:row_end] if e is not None])
+    kept = [e for e in e_rows[:row_end] if e is not None]
+    # no row with a zero-electron peak (e.g. a flooded extension): empty histogram, lambda NaN
+    e_fit = np.concatenate(kept) if kept else np.empty(0, dtype=int)
     counts = np.bincount(e_fit[(e_fit >= 0) & (e_fit < 50)].astype(int), minlength=50)
     k_poisson, ratios, lam01 = poisson_peaks(counts, args.max_peaks, args.poisson_tol)
     return dict(
@@ -1160,6 +1162,8 @@ def analyse_extension(data, ext, cfg, args, gain_prior):
         # ---- noise (intrinsic and as the fit sees it), dark current per row and
         #      the rows to use
         res.update(measure_resolved(xg, xo, g, nrows, early, args))
+        if not math.isfinite(res.get("lam", math.nan)):   # no row with a zero-electron peak (flooded CCD)
+            res.update(no_zero_peak=True, lam=max(float(np.nanmedian(xg)) / g, 0.0))
         if no_ovs or fallback:             # pedestal from the active region: "overscan charge" checks do not apply
             res.update(ovs_charged_frac=0.0, ovs_charged_frac_fit=0.0)
     else:
@@ -1216,7 +1220,8 @@ def fit_settings(r):
             binning=min(max(w / 8, 0.005), 0.5),
         )
 
-    if r["resolved"]:
+    # resolved peaks but no row with a zero-electron peak (flooded; lam = median charge): unresolved settings
+    if r["resolved"] and not r.get("no_zero_peak"):
         lam = max(r["lam"], 0.05)
         held = r.get("gain_held", False)
         k = r["k_fit"]            # number of peaks to fit (0e- ... (k-1)e-), see choose_peaks()

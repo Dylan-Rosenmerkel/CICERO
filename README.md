@@ -47,7 +47,7 @@ run_CICERO phase3.txt --phase 3 --campaign ~/comm/LSM2026                       
 
 | flag | for | switches on |
 |---|---|---|
-| `--phase 1` | basic tests of the modules: level-0 traces, PSD traces, first images | A_GMX clusters, g(n) correction, Fe-55 composite, defect maps, `--tracks`, `--correlated-noise`, `--array-noise`, `--skip-variance`, `--scan auto` |
+| `--phase 1` | basic tests of the modules: level-0 traces, PSD traces, first images | A_GMX clusters, g(n) correction, Fe-55 composite, defect maps, `--tracks`, `--correlated-noise`, `--skip-variance`, `--scan auto` |
 | `--phase 2` | dark current: exposure series, continuous readout | A_GMX clusters, g(n) correction, Fe-55 composite, defect maps, `--dc-series`, `--scan time` |
 | `--phase 3` | optimisation for the science run: binning, skips, voltages | A_GMX clusters, g(n) correction, Fe-55 composite, defect maps, `--scan auto`, `--tracks` |
 
@@ -67,6 +67,11 @@ run_CICERO phase3.txt --phase 3 --campaign ~/comm/LSM2026                       
 - **The phase belongs to the data.** Give a file or folder again with another `--phase` to move it, for example a
   trace into Phase 2: `run_CICERO trace_x.RJ45ADCDATA1 --phase 2 --campaign DIR`. Only what the new phase adds is
   computed.
+- **Data that belongs to no phase:** `--phase other` puts it on the **Other** tab (no options switched on); given
+  again with `--phase 1` (2, 3) it moves there.
+- **An image that fits no step of the phase** still belongs to that phase: it shows under "Other data in this phase"
+  on the phase page. Steps are recognised by the number of skips, the binning and the exposure (and full array or
+  not), not by the exact image size, so the sizes may change from the plan.
 - **Without `--phase`:**
   - no preset options are switched on;
   - new images go to **Other**, a tab that appears when there is such data;
@@ -80,7 +85,7 @@ run_CICERO phase3.txt --phase 3 --campaign ~/comm/LSM2026                       
   numbers of the basic-test script (single-skip resolution in ADU and e-, calibration and resolution with many
   skips). `campaign/phase<N>_summary.html` shows every module; every run writes
   `summaries/phase<N>/Summary_<ACM>_<module>_phase<N>.txt` (the basic-test layout, with every comment of the phase).
-  **Export PDF** (the full image header once at the start; for each dataset a page with the four extensions' pixel-charge fits on separate axes (dark current λ, noise σ; with only the zero peak resolved, its Gaussian and σ) and a page with a still of the four images and only the header values that differ; then the traces and the PSDs of the four extensions, the phase's noise, and the checks and every comment; the browser's Save as PDF; the text size follows **A− / A+** at the top right of every page) and **Export summary** (.txt) on the page downloads it with the latest comments; `run_CICERO --campaign DIR --export-summary
+  **Export PDF** (the full image header once at the start; for each dataset a page with the four extensions' pixel-charge fits on separate axes (dark current λ, noise σ; with only the zero peak resolved, its Gaussian and σ) and a page with a still of the four images and only the header values that differ; then the traces of the four extensions (the first 2.5 ms, and the first skips of the first pixel at every sample with the pedestal and signal windows) and their PSDs, the phase's noise, and the checks and every comment; the browser's Save as PDF; the text size follows **A− / A+** at the top right of every page) and **Export summary** (.txt) on the page downloads it with the latest comments; `run_CICERO --campaign DIR --export-summary
   [--phase N]` writes it with a PDF of the plots.
 - **Comments:** the comment panel stays on the right while you scroll (**fold** hides it) and records the section
   you are looking at.
@@ -184,6 +189,9 @@ everything the folder holds. Useful flags: `--dataset NAME` (a module measured a
   helper started by each run does the saving (`--no-review-helper` to skip it); `run_CICERO --campaign DIR` with no
   input starts it on another computer.
 - **Sharing:** copy or zip the whole folder; the pages link to each other.
+- **Working over ssh (no browser on the analysis computer):** `run_CICERO --campaign DIR --serve` serves the pages
+  and prints the `ssh -L` line that opens them in your laptop's browser; comments are saved on the analysis computer.
+  See [docs/REMOTE_SSH.md](docs/REMOTE_SSH.md).
 
 ## Status
 

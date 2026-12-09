@@ -178,10 +178,14 @@ run_CICERO day1_retest.txt --phase 1 --dataset retest --campaign ~/comm/LSM2026 
   - `--drop-analysis NAME` takes it out.
 - **Each `--phase N` switches on that phase's options:**
   - every phase: A_GMX clusters, g(n)-corrected cluster files, the Fe-55 composite, defect maps;
-  - Phase 1 adds `--tracks --correlated-noise --array-noise --skip-variance --scan auto`;
+  - Phase 1 adds `--tracks --correlated-noise --skip-variance --scan auto` (`--array-noise` only when given);
   - Phase 2 adds `--dc-series --scan time`;
   - Phase 3 adds `--scan auto --tracks`.
-  Options you type win.
+  Options you type win. `--phase other` puts data on the Other tab (no options switched on).
+- **Steps are recognised by skips, binning and exposure** (and full array or not), not by the exact image size;
+  an image that fits no step stays in its phase under "Other data in this phase".
+- **Remote analysis computer (ssh only):** `run_CICERO --campaign DIR --serve`, then the printed `ssh -L` line on
+  your laptop; see [REMOTE_SSH.md](REMOTE_SSH.md).
 - **The phase page is the checklist:** one row per step of the commissioning plan with their data,
   results and a Normal? YES / NO check with comments; Phase 1 adds the basic-test numbers. Text in
   `summaries/phase<N>/` after every run (with every comment); `--export-summary` adds the PDF.

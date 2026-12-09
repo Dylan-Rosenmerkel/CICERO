@@ -27,12 +27,24 @@ _nsk = lambda im: int(im["params"].get("ndcm") or 1)
 _exp = lambda im: float(im["params"].get("exposure") or 0)
 _l1 = lambda im: "/L1/" in (im.get("path") or "") or "_L1_" in im["stem"]
 
+
+def _full(im):
+    """the whole CCD read: rows x vertical binning cover its physical rows (PHYSROW; >= 90 %), so a full-array image
+    is recognised whatever its exact size; without PHYSROW: >= 1000 rows read"""
+    p = im["params"]
+    nrow, phys = int(p.get("nrow") or 0), p.get("physrow")
+    return nrow * _bin(im)[0] >= 0.9 * float(phys) if phys else nrow >= 1000
+
+
+# Steps are recognised by the number of skips, the binning and the exposure (and full-array or not), not by the exact
+# image size: the sizes in the labels are the plan's and may change
+
 STEPS = {
     1: [("psd", "PSD (one module at a time)", "Traces and noise spectra → PSD tab", "psd"),
         ("trace", "Trace (one module at a time)", "Traces and noise spectra → Trace tab", "trace"),
-        ("img1", "180×6300 image, Nskip = 1, binning 1×1", "the image page: noise, gain, hot columns, glow",
+        ("img1", "Nskip = 1, binning 1×1 (plan: 180×6300)", "the image page: noise, gain, hot columns, glow",
          lambda im: _nsk(im) == 1 and _bin(im) == (1, 1) and not _l1(im)),
-        ("img500", "25×630 image, 10×10 binning, Nskip = 500 (or SR image)", "the dataset on the phase page; fits",
+        ("img500", "Nskip ≥ 100, binning ≥ 2×2 (plan: 25×630, 10×10, Nskip 500)", "the dataset on the phase page; fits",
          lambda im: _nsk(im) >= 100 and min(_bin(im)) >= 2 and not _l1(im)),
         ("l1", "L1 data with resetless readout (CTS)", "L1/: noise vs N skips", _l1),
         ("anomalies", "Anomalies: missing clocks / biases, hot pixels / columns / regions, CTI",
@@ -42,29 +54,29 @@ STEPS = {
         ("noise", "Electronic noise (grounding)", "Noise tab; correlated noise; --array-noise", "noise"),
         ("ser", "Single-electron resolution", "noise of the images with resolved peaks",
          lambda im: any(x.get("resolved") for x in im["exts"].values())),
-        ("skipvar", "Skip variance: 25×630, 10×10, Nskip 500, NDCMPRE = 3 / 5 / 10 / 15", "Noise tab: skip variance",
+        ("skipvar", "Skip variance: Nskip ≥ 100 with NDCMPRE = 3 / 5 / 10 / 15 (plan: 25×630, 10×10, Nskip 500)", "Noise tab: skip variance",
          lambda im: str(im["params"].get("ndcmpre") or 0) not in ("0", "") and _nsk(im) >= 100),
-        ("hot", "Hot pixels / columns: full-array images (at least 6)", "Defects tab: composite image, defect maps",
-         lambda im: _bin(im) == (1, 1) and (im["params"].get("nrow") or 0) >= 1000),
+        ("hot", "Hot pixels / columns: full-array images, binning 1×1 (at least 6)", "Defects tab: composite image, defect maps",
+         lambda im: _bin(im) == (1, 1) and _full(im)),
         ("led", "LED / hot wire: uniformity of the illumination", "run with --illumination; campaign Studies", None)],
-    2: [("sr100x1", "SR measurement: continuous run of 16×6300 images, binning 100×1, Nskip = 500",
+    2: [("sr100x1", "SR measurement: continuous run, binning 100×1, Nskip ≥ 100 (plan: 16×6300, Nskip 500)",
          "Dark charge along the serial register; datasets compared",
          lambda im: _bin(im) == (100, 1) and _nsk(im) >= 100 and _exp(im) < 1),
-        ("sr100x2", "SR measurement: 32×3150 images, binning 100×2, Nskip = 500", "as above",
+        ("sr100x2", "SR measurement: binning 100×2, Nskip ≥ 100 (plan: 32×3150)", "as above",
          lambda im: _bin(im) == (100, 2) and _nsk(im) >= 100),
-        ("sr100x5", "SR measurement: 80×1260 images, binning 100×5, Nskip = 500", "as above",
+        ("sr100x5", "SR measurement: binning 100×5, Nskip ≥ 100 (plan: 80×1260)", "as above",
          lambda im: _bin(im) == (100, 5) and _nsk(im) >= 100),
-        ("sr100x10", "SR measurement: 160×630 images, binning 100×10, Nskip = 500", "as above",
+        ("sr100x10", "SR measurement: binning 100×10, Nskip ≥ 100 (plan: 160×630)", "as above",
          lambda im: _bin(im) == (100, 10) and _nsk(im) >= 100),
-        ("exposure", "Active area: 16×6300 images, binning 100×1, Nskip = 500, exposure 0 / 2 / 4 / 8 h",
+        ("exposure", "Active area: binning 100×1, with exposure (EXPOSURE ≥ 1; plan: 16×6300, Nskip 500, exposure 0 / 2 / 4 / 8 h)",
          "Dark current tab: dark charge vs exposure", lambda im: _bin(im) == (100, 1) and _exp(im) >= 1),
-        ("cont1", "Active area: continuous run of 16×6300 images, binning 1×1, Nskip = 500 (2 days to steady state)",
+        ("cont1", "Active area: continuous run, binning 1×1, Nskip ≥ 100 (plan: 16×6300, Nskip 500; 2 days to steady state)",
          "Dark current tab: the trend; the series report", lambda im: _bin(im) == (1, 1) and _nsk(im) >= 100),
-        ("cont10", "Active area: continuous run, binning 10×1, Nskip = 500", "as above",
+        ("cont10", "Active area: continuous run, binning 10×1, Nskip ≥ 100", "as above",
          lambda im: _bin(im) == (10, 1) and _nsk(im) >= 100),
-        ("cont20", "Active area: continuous run, binning 20×1, Nskip = 500", "as above",
+        ("cont20", "Active area: continuous run, binning 20×1, Nskip ≥ 100", "as above",
          lambda im: _bin(im) == (20, 1) and _nsk(im) >= 100),
-        ("cont30", "Active area: continuous run, binning 30×1, Nskip = 500", "as above",
+        ("cont30", "Active area: continuous run, binning 30×1, Nskip ≥ 100", "as above",
          lambda im: _bin(im) == (30, 1) and _nsk(im) >= 100),
         ("drift", "Pedestal drifts / instabilities, variance", "campaign Studies (--scan time); Noise tab",
          lambda im: True),
@@ -457,12 +469,24 @@ def _trace_figure(path, plt):
     us = np.arange(len(v)) / 15.0
     if os.path.basename(path).startswith("trace_"):
         n = min(len(v), int(2500 * 15))
-        fig, ax = plt.subplots(figsize=(11, 6))
+        z = SP.skip_zoom(t.rd, t.ru)
+        fig, axs = plt.subplots(2 if z else 1, 1, figsize=(11, 8.5 if z else 6), squeeze=False)
+        ax = axs[0, 0]
         ax.scatter(us[:n], v[:n], s=2, color="dimgrey", label="trace")
         ax.scatter(us[:n][t.rd[:n]], v[:n][t.rd[:n]], s=2, color="peru", label="pedestal (RD)")
         ax.scatter(us[:n][t.ru[:n]], v[:n][t.ru[:n]], s=2, color="forestgreen", label="signal (RU)")
-        ax.set(xlabel="time [µs]", ylabel="ADC value")
+        ax.set(xlabel="time [µs]", ylabel="ADC value", title="the first 2.5 ms")
         ax.legend()
+        if z:                                            # the first skips of the first pixel, every sample
+            i0, i1, zrd, zru, nk = z
+            ax = axs[1, 0]
+            for runs, c, lab in ((zrd, "peru", "pedestal (RD)"), (zru, "forestgreen", "signal (RU)")):
+                for j, (a_, b_) in enumerate(runs):
+                    ax.axvspan(us[i0 + a_], us[min(i0 + b_, len(us) - 1)], color=c, alpha=0.25, lw=0,
+                               label=lab if j == 0 else None)
+            ax.plot(us[i0:i1], v[i0:i1], color="black", lw=0.7)
+            ax.set(xlabel="time [µs]", ylabel="ADC value", title=f"the first {nk} skips of the first pixel (every sample)")
+            ax.legend(loc="upper right", fontsize=8)
     else:
         from scipy import signal
         x = v - v.mean()

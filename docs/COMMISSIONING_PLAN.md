@@ -25,7 +25,7 @@ run_CICERO phase3.txt      --phase 3 --campaign DIR
 - **Need an extra check?** `run_CICERO --campaign DIR --analysis my_check.py --phase N` runs your script on the
   phase's data and keeps it for later runs (see HOW_TO_USE.md, "Extra analyses").
 - **What each preset switches on.** Every preset clusters with A_GMX, writes g(n)-corrected cluster files, runs the
-  Fe-55 composite on them and makes the defect maps. Phase 1 adds `--tracks --correlated-noise --array-noise
+  Fe-55 composite on them and makes the defect maps. Phase 1 adds `--tracks --correlated-noise
   --skip-variance --scan auto`. Phase 2 adds `--dc-series --scan time`. Phase 3 adds `--scan auto --tracks`. Options you type
   yourself win.
 - **Steps that need their own data have their own flag:** `--illumination` for LED / hot-wire images, `--sr` for
@@ -51,7 +51,9 @@ Open `DIR/index.html`. It has a box per module and extension; click a module.
 | **all CCDs** (top right) | every CCD of the campaign: the grid, what needs attention, distributions, every number (CSV), the studies over several modules, the criteria |
 
 Each input lands on the page of the phase it was last given with. Without `--phase`, new images go to "Other" and
-new traces to Phase 1. Sections that
+new traces to Phase 1; `--phase other` sends data to "Other" on purpose. An image that fits none of a phase's steps
+stays in that phase ("Other data in this phase"). Steps are recognised by skips, binning and exposure (and full
+array or not), not by the exact size: the sizes below are the plan's. Sections that
 unfold (▸) start closed; click them to open.
 
 Status of each tool: tested on real data unless it says otherwise; see [STATUS.md](STATUS.md). The limits are
@@ -66,7 +68,7 @@ placeholders until the group sets them (`--criteria FILE`).
 | 25x630 image, 10x10, Nskip 500 (or SR image) | `run_CICERO img.txt --phase 1 --campaign DIR` (SR images: add `--sr`) | Phase 1 dataset (binned calibration); Defects tab (serial register) |
 | The whole sequence as one list | `run_CICERO packet.txt --phase 1 --campaign DIR` | Phase 1: images, traces and spectra together |
 | L1 data, resetless readout (CTS) | `run_CICERO l1.txt --phase 1 --campaign DIR --l1-skips 1,10,100,500` | the L1 images on Phase 1; `L1/`: noise vs N, diagnostics. `--l1-cds auto` (default) uses CTS when it gives the smaller pixel spread (logged); force it with `--l1-cds cts` |
-| All modules on, synchro mode | `run_CICERO synchro.txt --phase 1 --campaign DIR` (put the L1 files of the same readouts in the list too) | Noise tab and all CCDs → Studies: pixel and row-to-row baseline correlations between every channel and module; `--array-noise`: shared noise sources and module groups (compare with the ACM / crate / supply layout), pickup lines, clock alignment, crosstalk between any two CCDs, few-electron coincidences, noise vs skips averaged |
+| All modules on, synchro mode | `run_CICERO synchro.txt --phase 1 --array-noise --campaign DIR` (put the L1 files of the same readouts in the list too) | Noise tab and all CCDs → Studies: pixel and row-to-row baseline correlations between every channel and module; `--array-noise`: shared noise sources and module groups (compare with the ACM / crate / supply layout), pickup lines, clock alignment, crosstalk between any two CCDs, few-electron coincidences, noise vs skips averaged |
 | Anomalies: missing clocks / biases, hot pixels / columns / regions, CTI | (any image run) | all CCDs → Needs attention; the Defects tab (hot columns, CTI first look, glow, defect maps); event rate vs the other CCDs (low: a missing clock or bias?) |
 | Tracks look normal | (on in `--phase 1`) | image pages and the Clusters & gain tab: zoom-ins (brightest, tracks, x-rays, random), widths vs the diffusion limit |
 | Electronic noise (grounding) | (traces, images) | Noise tab: traces and noise spectra, read noise per image, correlated noise; `--array-noise`: which channels share which noise, and how much common-mode subtraction would gain |
