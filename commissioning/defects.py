@@ -251,8 +251,9 @@ class _ActiveRegionPedestal:
                 setattr(m, k, v)
 
 
-def run(images, out_dir, mods_of, autoconfig_args=(), log=print, nsig=5.0, redo=None):
-    """--defect-map on the images (all images of the campaign). redo: the new image paths - only the groups that
+def run(images, out_dir, mods_of, autoconfig_args=(), log=print, nsig=5.0, redo=None, min_images=1):
+    """min_images: groups of fewer images get no defect map (run_CICERO default 6, --defect-min-images).
+    --defect-map on the images (all images of the campaign). redo: the new image paths - only the groups that
     contain one are made again (the others keep their folder and group.json); None = every group. Each group writes
     defects/<group>/group.json (per CCD: defect counts by type, noise, whether the persistence rules could be met),
     read by overview(). Returns summary lines."""
@@ -277,6 +278,14 @@ def run(images, out_dir, mods_of, autoconfig_args=(), log=print, nsig=5.0, redo=
         apply_geometry(geo, _f.getdata(files[0], 1).shape[0])
         module = mods_of(acm, None, None)
         name = f"{module}_ACM{acm}_{itype}" if not module.startswith("ACM") else f"ACM{acm}_{itype}"
+        if len(files) < min_images:                         # too few for a composite that tells defects from events
+            lines.append(f"  {name}: {len(files)} image(s) < {min_images}: no defect map (--defect-min-images "
+                         f"{len(files)} to make it)")
+            old = os.path.join(base, name)
+            if os.path.isdir(old):                         # made before with a lower limit: taken out
+                import shutil
+                shutil.rmtree(old, ignore_errors=True)
+            continue
         if redo is not None and not any(p in redo for p in files) and os.path.exists(os.path.join(base, name, "group.json")):
             lines.append(f"  {name}: {len(files)} image(s), no new image: kept")
             continue

@@ -106,8 +106,12 @@ Rates in e-/pix/day: DC / (exposure + readout/2); the row fit gives the rate fro
 
 ### Defect maps (`--defect-map`)
 ```
-run_CICERO images.txt --defect-map [--defect-sigma 5] [--no-clusters] --module-list modules.csv
+run_CICERO images.txt --defect-map [--defect-sigma 5] [--defect-min-images 6] [--no-clusters] --module-list modules.csv
 ```
+
+A defect map is made only for a group (module, image size, binning) of at least 6 images: fewer cannot tell a
+defect from an event. `--defect-min-images N` changes that (1: every group); the campaign keeps the value. A group
+below the limit is listed in the run summary, and a map made earlier with a lower limit is taken out.
 Per module and image size: all images of one ACM with the same rows x columns and binning form one group, whatever their type or number of skips; `defects/<module>_ACM<id>_<rows>x<cols>_<binning>/`:
 - the group's `Image_4` (D. Venegas-Vargas, copy in commissioning/lsm_defects/): composite median of all images (PNG + log
   with column defects and the event rate per pixel per day), with its geometry set from the images' header; shown

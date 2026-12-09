@@ -142,7 +142,7 @@ number of skips), skip-resolved raw FITS files (averaged first), level-0 traces 
 | L1 images | `run_CICERO l1.txt --l1-skips 1,10,100,1000` | `L1/`: one FITS per number of skips, noise vs N, skip variance vs NDCMPRE; standard or resetless (CTS) readout chosen automatically; then processed as images |
 | commissioning packet (reports only) | `run_CICERO packet.txt --packet --module-list modules.csv` | `packet/`: one report per module from its traces, PSD traces and images (no fits or clusters; `--phase` is not applied) |
 | dark current over a series | `run_CICERO series.txt --dc-series [--dc-limit X]` | `dc_series/` |
-| defect maps | `run_CICERO images.txt --defect-map` | `defects/` |
+| defect maps | `run_CICERO images.txt --defect-map` (groups of at least 6 images of one size and binning; `--defect-min-images N` to change) | `defects/` |
 | serial-register images | `run_CICERO sr.txt --sr` | `sr/` |
 | continuous readout | `... --stitch time` | consecutive images joined row by row before clustering |
 

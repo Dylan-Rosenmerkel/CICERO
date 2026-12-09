@@ -396,6 +396,9 @@ PHASES = {   # --phase N: (what it is for, {option: value}); a step's own data (
 }
 
 
+DEFECT_MIN_IMAGES = 6         # --defect-map: groups of fewer images get no defect map unless --defect-min-images
+
+
 def phase_arg(v):
     """--phase: 1, 2, 3 or 'other' (the Other tab)"""
     v = str(v).strip().lower()
@@ -582,6 +585,9 @@ def build_parser(full=False):
     g.add_argument("--dc-limit", metavar="E_PER_PIX_PER_DAY", type=float, default=None,
                    help="with --dc-series: flag CCDs above this dark current")
     g.add_argument("--defect-map", action="store_true", help="defect maps per module and image size (defects/)")
+    g.add_argument("--defect-min-images", metavar="N", type=int, default=None,
+                   help="defect maps only for groups (module, size, binning) of at least N images (default 6; the "
+                        "campaign keeps the value; 1: every group)")
     g.add_argument("--defect-sigma", metavar="N", type=float, default=5.0,
                    help="with --defect-map: hot / cold pixels at N x the local spread (default 5)")
     g.add_argument("--sr", action="store_true", help="serial-register images: streaks along a read (sr/)")
@@ -1675,13 +1681,16 @@ def render_all(run, crit, mods_of, fresh, scope, refresh=False):
         missing = [p for p in ins if not os.path.exists(p)]
         nsig = args.defect_sigma if args.defect_sigma != 5.0 or "defect_sigma" not in st else st["defect_sigma"]
         st["defect_sigma"] = nsig
+        nmin = args.defect_min_images if args.defect_min_images is not None else st.get("defect_min_images", DEFECT_MIN_IMAGES)
+        st["defect_min_images"] = max(1, int(nmin))
         run.say(f"defect maps ({len(paths)} image(s))")
         redo = None if args.reprocess else {p for p in paths if os.path.abspath(orig_of.get(p, p)) in fresh.get("defects", set())}
         ds_of = {cores[stem_of[p]]["path"] if stem_of[p] in cores else p: camp.dataset(p, "defects") for p in ins}
         lines = []
         for ds in sorted({ds_of.get(p, "") for p in paths}):
             lines += DF.run([p for p in paths if ds_of.get(p, "") == ds], out, per_dataset("defects")(ds),
-                            shlex.split(args.autoconfig_args), log=lambda m: run.say(m.strip()), nsig=nsig, redo=redo)
+                            shlex.split(args.autoconfig_args), log=lambda m: run.say(m.strip()), nsig=nsig, redo=redo,
+                            min_images=st["defect_min_images"])
         if missing:
             lines.append(f"  images no longer on disk (left out of the composites): {', '.join(map(os.path.basename, missing))}")
         run.lines["comm"] += lines + [""]
